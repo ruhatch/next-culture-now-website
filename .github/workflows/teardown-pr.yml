@@ -4,12 +4,14 @@ on:
   pull_request:
     types: [closed]
 
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
 jobs:
   teardown:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
-      issues: write
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -26,6 +28,7 @@ jobs:
 
       - name: Find and delete container
         env:
+          SCW_ACCESS_KEY: ${{ secrets.SCALEWAY_ACCESS_KEY }}
           SCW_SECRET_KEY: ${{ secrets.SCALEWAY_SECRET_KEY }}
           SCW_DEFAULT_PROJECT_ID: ${{ secrets.SCALEWAY_PROJECT_ID }}
           SCW_DEFAULT_REGION: fr-par
@@ -49,6 +52,7 @@ jobs:
 
       - name: Delete database
         env:
+          SCW_ACCESS_KEY: ${{ secrets.SCALEWAY_ACCESS_KEY }}
           SCW_SECRET_KEY: ${{ secrets.SCALEWAY_SECRET_KEY }}
           SCW_DEFAULT_PROJECT_ID: ${{ secrets.SCALEWAY_PROJECT_ID }}
           SCW_DEFAULT_REGION: fr-par
@@ -70,19 +74,21 @@ jobs:
           fi
 
       - name: Comment on PR
-        uses: actions/github-script@v7
-        with:
-          script: |
-            const prNumber = ${{ github.event.pull_request.number }};
-            const merged = ${{ github.event.pull_request.merged }};
-            
-            const body = merged
-              ? `## Teardown Complete\n\nThe testing deployment for this PR has been cleaned up (container and database deleted).`
-              : `## Teardown Complete\n\nThe testing deployment for this PR has been cleaned up (container and database deleted). The PR was closed without merging.`;
-            
-            github.rest.issues.createComment({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: prNumber,
-              body: body
-            });
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          MERGED: ${{ github.event.pull_request.merged }}
+        run: |
+          if [ "$MERGED" = "true" ]; then
+            BODY="## Teardown Complete
+
+The testing deployment for this PR has been cleaned up (container and database deleted)."
+          else
+            BODY="## Teardown Complete
+
+The testing deployment for this PR has been cleaned up (container and database deleted). The PR was closed without merging."
+          fi
+          
+          gh api repos/${{ github.repository }}/issues/$PR_NUMBER/comments \
+            -X POST \
+            -f body="$BODY"
