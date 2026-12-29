@@ -46,11 +46,17 @@ jobs:
           DB_NAME="pr-${{ github.event.pull_request.number }}-events"
           just db-create "$DB_NAME" | tee /tmp/db-info.json
           
-          # Extract connection details (sdb-sql response structure)
-          DB_HOST=$(jq -r '.endpoints[0].host // .host // empty' /tmp/db-info.json)
-          DB_PORT=$(jq -r '.endpoints[0].port // .port // "5432"' /tmp/db-info.json)
-          DB_USER=$(jq -r '.user // .username // "postgres"' /tmp/db-info.json)
-          DB_PASSWORD=$(jq -r '.password // empty' /tmp/db-info.json)
+          # Dump full JSON for debugging
+          echo "=== Full DB JSON ==="
+          cat /tmp/db-info.json
+          echo "=== End DB JSON ==="
+          
+          # Extract connection details — try multiple possible JSON paths
+          DB_HOST=$(jq -r '.endpoints[0].host // .host // .connection_host // .hostname // empty' /tmp/db-info.json)
+          DB_PORT=$(jq -r '.endpoints[0].port // .port // .connection_port // "5432"' /tmp/db-info.json)
+          DB_USER=$(jq -r '.user // .username // .db_user // "postgres"' /tmp/db-info.json)
+          # Use Scaleway secret key as DB password (sdb-sql doesn't return a password)
+          DB_PASSWORD="${SCW_SECRET_KEY}"
           
           echo "DB_HOST=$DB_HOST" >> $GITHUB_ENV
           echo "DB_PORT=$DB_PORT" >> $GITHUB_ENV
