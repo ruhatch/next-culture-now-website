@@ -17,12 +17,9 @@ jobs:
           extra_nix_config: |
             accept-flake-config = true
 
-      - name: Install Scaleway CLI and just
+      - name: Install tools
         run: |
-          curl -Lo scw https://github.com/scaleway/scaleway-cli/releases/download/v2.0.0/scw_2.0.0_linux_amd64
-          chmod +x scw
-          sudo mv scw /usr/local/bin/
-          nix profile install nixpkgs#just
+          nix profile install nixpkgs#just nixpkgs#scaleway-cli
 
       - name: Find and delete container
         env:
