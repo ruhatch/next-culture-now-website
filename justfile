@@ -90,6 +90,8 @@ deploy-container namespace_id container_name image db_host db_port db_user db_pa
 # Delete a serverless container on Scaleway
 # Usage: just container-delete <container-id>
 container-delete container_id:
+    #!/usr/bin/env bash
+    set -euo pipefail
     OUTPUT=$(scw container container delete "{{container_id}}" --output json)
     if echo "$OUTPUT" | jq -e '.error' > /dev/null 2>&1; then
         echo "Error deleting container: $OUTPUT" >&2
@@ -99,6 +101,8 @@ container-delete container_id:
 # Delete a Serverless SQL database on Scaleway
 # Usage: just db-delete <database-id>
 db-delete database_id:
+    #!/usr/bin/env bash
+    set -euo pipefail
     OUTPUT=$(scw sdb-sql database delete "{{database_id}}" --output json)
     if echo "$OUTPUT" | jq -e '.error' > /dev/null 2>&1; then
         echo "Error deleting database: $OUTPUT" >&2
