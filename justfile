@@ -35,11 +35,16 @@ db-create db_name cpu_min="1" cpu_max="2":
         echo "Database {{db_name}} already exists: $EXISTING" >&2
         scw sdb-sql database get "$EXISTING" --output json
     else
-        scw sdb-sql database create \
+        OUTPUT=$(scw sdb-sql database create \
             name="{{db_name}}" \
             cpu-min="{{cpu_min}}" \
             cpu-max="{{cpu_max}}" \
-            --output json
+            --output json)
+        if echo "$OUTPUT" | jq -e '.error' > /dev/null 2>&1; then
+            echo "Error creating database: $OUTPUT" >&2
+            exit 1
+        fi
+        echo "$OUTPUT"
     fi
 
 # Deploy or update a serverless container on Scaleway (idempotent)
@@ -50,23 +55,23 @@ deploy-container namespace_id container_name image db_host db_port db_user db_pa
     EXISTING=$(scw container container list namespace-id="{{namespace_id}}" name="{{container_name}}" --output json | jq -r '.[0].id // empty')
     if [ -n "$EXISTING" ]; then
         echo "Container {{container_name}} already exists: $EXISTING, updating..." >&2
-        scw container container update "$EXISTING" \
+        OUTPUT=$(scw container container update "$EXISTING" \
             image="{{image}}" \
             mvcpu-limit=250 \
-            memory-limit-bytes=268435456 \
+            memory-limit-bytes=0.25GB \
             environment-variables.DB_HOST="{{db_host}}" \
             environment-variables.DB_PORT="{{db_port}}" \
             environment-variables.DB_USER="{{db_user}}" \
             environment-variables.DB_PASSWORD="{{db_password}}" \
             environment-variables.DB_NAME="{{db_name}}" \
-            --output json
+            --output json)
     else
-        scw container container create \
+        OUTPUT=$(scw container container create \
             namespace-id="{{namespace_id}}" \
             name="{{container_name}}" \
             image="{{image}}" \
             mvcpu-limit=250 \
-            memory-limit-bytes=268435456 \
+            memory-limit-bytes=0.25GB \
             environment-variables.DB_HOST="{{db_host}}" \
             environment-variables.DB_PORT="{{db_port}}" \
             environment-variables.DB_USER="{{db_user}}" \
@@ -74,15 +79,28 @@ deploy-container namespace_id container_name image db_host db_port db_user db_pa
             environment-variables.DB_NAME="{{db_name}}" \
             min-scale=0 \
             max-scale=1 \
-            --output json
+            --output json)
     fi
+    if echo "$OUTPUT" | jq -e '.error' > /dev/null 2>&1; then
+        echo "Error deploying container: $OUTPUT" >&2
+        exit 1
+    fi
+    echo "$OUTPUT"
 
 # Delete a serverless container on Scaleway
 # Usage: just container-delete <container-id>
 container-delete container_id:
-    scw container container delete "{{container_id}}"
+    OUTPUT=$(scw container container delete "{{container_id}}" --output json)
+    if echo "$OUTPUT" | jq -e '.error' > /dev/null 2>&1; then
+        echo "Error deleting container: $OUTPUT" >&2
+        exit 1
+    fi
 
 # Delete a Serverless SQL database on Scaleway
 # Usage: just db-delete <database-id>
 db-delete database_id:
-    scw sdb-sql database delete "{{database_id}}"
+    OUTPUT=$(scw sdb-sql database delete "{{database_id}}" --output json)
+    if echo "$OUTPUT" | jq -e '.error' > /dev/null 2>&1; then
+        echo "Error deleting database: $OUTPUT" >&2
+        exit 1
+    fi
