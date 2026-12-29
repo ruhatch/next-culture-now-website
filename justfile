@@ -52,7 +52,6 @@ deploy-container namespace_id container_name image db_host db_port db_user db_pa
         echo "Container {{container_name}} already exists: $EXISTING, updating..."
         scw container container update "$EXISTING" \
             image="{{image}}" \
-            environment-variables.PORT="8080" \
             environment-variables.DB_HOST="{{db_host}}" \
             environment-variables.DB_PORT="{{db_port}}" \
             environment-variables.DB_USER="{{db_user}}" \
@@ -64,7 +63,6 @@ deploy-container namespace_id container_name image db_host db_port db_user db_pa
             namespace-id="{{namespace_id}}" \
             name="{{container_name}}" \
             image="{{image}}" \
-            environment-variables.PORT="8080" \
             environment-variables.DB_HOST="{{db_host}}" \
             environment-variables.DB_PORT="{{db_port}}" \
             environment-variables.DB_USER="{{db_user}}" \
