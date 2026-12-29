@@ -1,0 +1,36 @@
+name: Build and Push to Scaleway
+description: Build the container image with Nix and push to Scaleway Container Registry
+inputs:
+  namespace:
+    description: Scaleway container registry namespace
+    required: true
+  tag:
+    description: Image tag
+    required: true
+    default: latest
+outputs:
+  image-url:
+    description: Full URL of the pushed image
+    value: rg.fr-par.scw.cloud/${{ inputs.namespace }}/haskell-events:${{ inputs.tag }}
+runs:
+  using: composite
+  steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Install Nix
+      uses: cachix/install-nix-action@v27
+      with:
+        extra_nix_config: |
+          accept-flake-config = true
+
+    - name: Install just
+      run: |
+        nix profile install nixpkgs#just
+
+    - name: Build and push image
+      shell: bash
+      env:
+        SCW_SECRET_KEY: ${{ env.SCALEWAY_SECRET_KEY }}
+      run: |
+        just push "${{ inputs.namespace }}" "${{ inputs.tag }}"

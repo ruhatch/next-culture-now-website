@@ -9,27 +9,10 @@ jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout code
-        uses: actions/checkout@v4
-
-      - name: Install Nix
-        uses: cachix/install-nix-action@v27
+      - name: Build and push image
+        uses: ./.github/actions/build-and-push
         with:
-          extra_nix_config: |
-            accept-flake-config = true
-
-      - name: Build Docker image
-        run: |
-          nix build .#container -o result-image
-
-      - name: Login to Scaleway Container Registry
-        run: |
-          echo "${{ secrets.SCALEWAY_SECRET_KEY }}" | \
-            skopeo login --username nologin --password-stdin rg.fr-par.scw.cloud
-
-      - name: Push image to Scaleway
-        run: |
-          skopeo copy \
-            --dest-creds "nologin:${{ secrets.SCALEWAY_SECRET_KEY }}" \
-            docker-archive:result-image \
-            docker://rg.fr-par.scw.cloud/${{ secrets.SCALEWAY_NAMESPACE }}/haskell-events:latest
+          namespace: ${{ secrets.SCALEWAY_NAMESPACE }}
+          tag: latest
+        env:
+          SCALEWAY_SECRET_KEY: ${{ secrets.SCALEWAY_SECRET_KEY }}
