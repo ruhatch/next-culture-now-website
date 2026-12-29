@@ -81,7 +81,7 @@ jobs:
             "$DB_PASSWORD" \
             "$DB_NAME" | tee /tmp/container-info.json
           
-          CONTAINER_URL=$(jq -r '.url // empty' /tmp/container-info.json)
+          CONTAINER_URL=$(jq -r '.public_endpoint // empty' /tmp/container-info.json)
           echo "CONTAINER_URL=$CONTAINER_URL" >> $GITHUB_ENV
 
       - name: Comment on PR with testing URL
