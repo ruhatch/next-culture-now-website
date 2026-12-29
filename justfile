@@ -32,7 +32,7 @@ db-create db_name cpu_min="1" cpu_max="2":
     set -euo pipefail
     EXISTING=$(scw sdb-sql database list name="{{db_name}}" --output json | jq -r '.[0].id // empty')
     if [ -n "$EXISTING" ]; then
-        echo "Database {{db_name}} already exists: $EXISTING"
+        echo "Database {{db_name}} already exists: $EXISTING" >&2
         scw sdb-sql database get "$EXISTING" --output json
     else
         scw sdb-sql database create \
@@ -49,7 +49,7 @@ deploy-container namespace_id container_name image db_host db_port db_user db_pa
     set -euo pipefail
     EXISTING=$(scw container container list namespace-id="{{namespace_id}}" name="{{container_name}}" --output json | jq -r '.[0].id // empty')
     if [ -n "$EXISTING" ]; then
-        echo "Container {{container_name}} already exists: $EXISTING, updating..."
+        echo "Container {{container_name}} already exists: $EXISTING, updating..." >&2
         scw container container update "$EXISTING" \
             image="{{image}}" \
             mvcpu-limit=250 \
