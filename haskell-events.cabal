@@ -1,0 +1,28 @@
+cabal-version:      3.0
+name:               haskell-events
+version:            0.1.0.0
+synopsis:           Small events site: Scotty, Lucid, htmx, hyperscript, Tailwind
+build-type:         Simple
+extra-source-files:
+  static/htmx.min.js
+  static/hyperscript.min.js
+  css/input.css
+
+common shared
+  default-language:   GHC2021
+  default-extensions: OverloadedStrings
+  ghc-options:        -Wall
+
+executable haskell-events
+  import:         shared
+  main-is:        Main.hs
+  hs-source-dirs: app, src
+  other-modules:  Views
+  build-depends:
+    , base        >=4.18 && <5
+    , bytestring
+    , file-embed
+    , lucid2
+    , scotty      >=0.22 && <0.31
+    , text
+  -- Non-threaded RTS on purpose: lean for a ~1 vCPU serverless container.
