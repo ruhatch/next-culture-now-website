@@ -21,10 +21,12 @@ executable haskell-events
   build-depends:
     , base              >=4.18 && <5
     , bytestring
+    , cryptonite
     , file-embed
     , http-types
     , lucid2
     , postgresql-simple
     , scotty            >=0.22 && <0.31
     , text
+    , time
   -- Non-threaded RTS on purpose: lean for a ~1 vCPU serverless container.

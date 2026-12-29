@@ -1,21 +1,37 @@
 module Views
   ( Event (..)
+  , User (..)
   , homePage
   , eventList
+  , aboutPage
+  , yogaPage
+  , possibilityManagementPage
+  , loginPage
+  , registerPage
+  , myEventsPage
+  , passesPage
   , adminEventList
   , adminEditEvent
   ) where
 
 import Data.Text (Text)
 import Data.Text qualified as T
+import Database (Role(..))
 import Lucid
 import Lucid.Base (makeAttributes)
 
+data User = User
+  { usrId    :: Int
+  , usrEmail :: Text
+  , usrRole  :: Role
+  }
+
 data Event = Event
-  { evId    :: Int
-  , evTitle :: Text
-  , evDate  :: Text
-  , evPlace :: Text
+  { evId       :: Int
+  , evTitle    :: Text
+  , evDate     :: Text
+  , evPlace    :: Text
+  , evCategory :: Text
   }
 
 -- htmx / hyperscript attributes written directly, so no extra dependency.
@@ -26,8 +42,26 @@ hxTrigger_ = makeAttributes "hx-trigger"
 hxSwap_    = makeAttributes "hx-swap"
 hs_        = makeAttributes "_"
 
-layout :: Text -> Html () -> Html ()
-layout pageTitle content = doctypehtml_ $ do
+navBar :: Maybe User -> Html ()
+navBar mUser = nav_ [class_ "border-b border-stone-200 mb-6"] $
+  div_ [class_ "mx-auto max-w-2xl p-4 flex items-center justify-between"] $ do
+    a_ [href_ "/", class_ "text-lg font-semibold"] "Next Culture Now"
+    ul_ [class_ "flex items-center gap-4 text-sm"] $ do
+      li_ $ a_ [href_ "/about", class_ "text-stone-600 hover:text-stone-900"] "About"
+      li_ $ a_ [href_ "/yoga", class_ "text-stone-600 hover:text-stone-900"] "Yoga"
+      li_ $ a_ [href_ "/possibility-management", class_ "text-stone-600 hover:text-stone-900"] "Possibility Management"
+      li_ $ a_ [href_ "/events", class_ "text-stone-600 hover:text-stone-900"] "All Events"
+      case mUser of
+        Nothing -> do
+          li_ $ a_ [href_ "/login", class_ "text-emerald-700 hover:underline"] "Login"
+          li_ $ a_ [href_ "/register", class_ "text-emerald-700 hover:underline"] "Register"
+        Just user -> do
+          li_ $ span_ [class_ "text-stone-500"] (toHtml (usrEmail user))
+          li_ $ form_ [hxPost_ "/logout", hxSwap_ "none"] $
+            button_ [type_ "submit", class_ "text-emerald-700 hover:underline"] "Logout"
+
+layout :: Text -> Maybe User -> Html () -> Html ()
+layout pageTitle mUser content = doctypehtml_ $ do
   head_ $ do
     meta_ [charset_ "utf-8"]
     meta_ [name_ "viewport", content_ "width=device-width, initial-scale=1"]
@@ -35,21 +69,20 @@ layout pageTitle content = doctypehtml_ $ do
     link_ [rel_ "stylesheet", href_ "/assets/app.css"]
     script_ [src_ "/assets/htmx.js", defer_ ""] ("" :: Text)
     script_ [src_ "/assets/hyperscript.js", defer_ ""] ("" :: Text)
-  body_ [class_ "bg-stone-50 text-stone-900 antialiased"] $
+  body_ [class_ "bg-stone-50 text-stone-900 antialiased"] $ do
+    navBar mUser
     main_ [class_ "mx-auto max-w-2xl p-6"] content
 
-homePage :: [Event] -> Html ()
-homePage _ = layout "Events" $ do
+homePage :: Maybe User -> [Event] -> Html ()
+homePage mUser _ = layout "Events" mUser $ do
   h1_ [class_ "text-3xl font-semibold"] "Next Culture Now"
   p_ [class_ "mt-2 text-stone-600"] "Yoga and transformational spaces"
-  -- hyperscript: toggle a hidden element, no custom JS file needed.
   button_
     [ class_ "mt-4 rounded bg-emerald-700 px-3 py-1 text-white"
     , hs_ "on click toggle .hidden on #about"
     ]
     "About"
   p_ [id_ "about", class_ "hidden mt-2 text-sm"] "Small, low-carbon, UK/EU hosted."
-  -- htmx: load the list as a fragment as soon as the page loads.
   div_
     [ id_ "events"
     , class_ "mt-6"
@@ -58,8 +91,6 @@ homePage _ = layout "Events" $ do
     , hxSwap_ "innerHTML"
     ]
     (p_ [class_ "text-stone-500"] "Loading events...")
-  p_ [class_ "mt-6 text-sm"] $
-    a_ [href_ "/admin", class_ "text-emerald-700 hover:underline"] "Admin →"
 
 eventList :: [Event] -> Html ()
 eventList evs = ul_ [class_ "divide-y divide-stone-200"] $
@@ -70,13 +101,108 @@ eventList evs = ul_ [class_ "divide-y divide-stone-200"] $
       div_ [class_ "font-medium"] (toHtml (evTitle e))
       div_ [class_ "text-sm text-stone-600"] $
         toHtml (evDate e <> " - " <> evPlace e)
+      div_ [class_ "text-xs text-stone-400 mt-1"] $
+        toHtml (evCategory e)
 
-adminEventList :: [Event] -> Html ()
-adminEventList evs = layout "Admin - Events" $ do
+aboutPage :: Maybe User -> Html ()
+aboutPage mUser = layout "About" mUser $ do
+  h1_ [class_ "text-3xl font-semibold"] "About"
+  p_ [class_ "mt-4 text-stone-600"] "Next Culture Now is a small, low-carbon community space for yoga and transformational practices."
+
+yogaPage :: Maybe User -> [Event] -> Html ()
+yogaPage mUser evs = layout "Yoga" mUser $ do
+  h1_ [class_ "text-3xl font-semibold"] "Yoga"
+  p_ [class_ "mt-2 text-stone-600"] "Yoga classes and workshops"
+  div_ [class_ "mt-6"] $
+    eventList evs
+
+possibilityManagementPage :: Maybe User -> [Event] -> Html ()
+possibilityManagementPage mUser evs = layout "Possibility Management" mUser $ do
+  h1_ [class_ "text-3xl font-semibold"] "Possibility Management"
+  p_ [class_ "mt-2 text-stone-600"] "Workshops and events on possibility management"
+  div_ [class_ "mt-6"] $
+    eventList evs
+
+loginPage :: Maybe User -> Html ()
+loginPage mUser = layout "Login" mUser $ do
+  h1_ [class_ "text-3xl font-semibold"] "Login"
+  form_ [class_ "mt-6 space-y-4", hxPost_ "/login", hxSwap_ "none"] $ do
+    div_ $ do
+      label_ [for_ "email", class_ "block text-sm font-medium"] "Email"
+      input_
+        [ type_ "email"
+        , id_ "email"
+        , name_ "email"
+        , required_ ""
+        , class_ "mt-1 block w-full rounded border border-stone-300 px-3 py-2"
+        ]
+    div_ $ do
+      label_ [for_ "password", class_ "block text-sm font-medium"] "Password"
+      input_
+        [ type_ "password"
+        , id_ "password"
+        , name_ "password"
+        , required_ ""
+        , class_ "mt-1 block w-full rounded border border-stone-300 px-3 py-2"
+        ]
+    div_ $ do
+      button_
+        [ type_ "submit"
+        , class_ "rounded bg-emerald-700 px-4 py-2 text-white hover:bg-emerald-800"
+        ]
+        "Login"
+  p_ [class_ "mt-4 text-sm text-stone-600"] $
+    "No account? " >> a_ [href_ "/register", class_ "text-emerald-700 hover:underline"] "Register"
+
+registerPage :: Maybe User -> Html ()
+registerPage mUser = layout "Register" mUser $ do
+  h1_ [class_ "text-3xl font-semibold"] "Register"
+  form_ [class_ "mt-6 space-y-4", hxPost_ "/register", hxSwap_ "none"] $ do
+    div_ $ do
+      label_ [for_ "email", class_ "block text-sm font-medium"] "Email"
+      input_
+        [ type_ "email"
+        , id_ "email"
+        , name_ "email"
+        , required_ ""
+        , class_ "mt-1 block w-full rounded border border-stone-300 px-3 py-2"
+        ]
+    div_ $ do
+      label_ [for_ "password", class_ "block text-sm font-medium"] "Password"
+      input_
+        [ type_ "password"
+        , id_ "password"
+        , name_ "password"
+        , required_ ""
+        , class_ "mt-1 block w-full rounded border border-stone-300 px-3 py-2"
+        ]
+    div_ $ do
+      button_
+        [ type_ "submit"
+        , class_ "rounded bg-emerald-700 px-4 py-2 text-white hover:bg-emerald-800"
+        ]
+        "Register"
+  p_ [class_ "mt-4 text-sm text-stone-600"] $
+    "Already have an account? " >> a_ [href_ "/login", class_ "text-emerald-700 hover:underline"] "Login"
+
+myEventsPage :: Maybe User -> [Event] -> Html ()
+myEventsPage mUser evs = layout "My Events" mUser $ do
+  h1_ [class_ "text-3xl font-semibold"] "My Events"
+  p_ [class_ "mt-2 text-stone-600"] "Events you've signed up for"
+  div_ [class_ "mt-6"] $
+    eventList evs
+
+passesPage :: Maybe User -> [Event] -> Html ()
+passesPage mUser evs = layout "My Passes" mUser $ do
+  h1_ [class_ "text-3xl font-semibold"] "My Passes"
+  p_ [class_ "mt-2 text-stone-600"] "Yoga class passes you've purchased"
+  div_ [class_ "mt-6"] $
+    eventList evs
+
+adminEventList :: Maybe User -> [Event] -> Html ()
+adminEventList mUser evs = layout "Admin - Events" mUser $ do
   h1_ [class_ "text-3xl font-semibold"] "Admin: Events"
   p_ [class_ "mt-2 text-stone-600"] "List and update event details"
-  div_ [class_ "mt-4"] $
-    a_ [href_ "/", class_ "text-emerald-700 hover:underline"] "← Back to site"
   ul_ [class_ "mt-6 divide-y divide-stone-200"] $
     mapM_ row evs
   where
@@ -86,18 +212,16 @@ adminEventList evs = layout "Admin - Events" $ do
         div_ $ do
           div_ [class_ "font-medium"] (toHtml (evTitle e))
           div_ [class_ "text-sm text-stone-600"] $
-            toHtml (evDate e <> " - " <> evPlace e)
+            toHtml (evDate e <> " - " <> evPlace e <> " [" <> evCategory e <> "]")
         a_
           [ href_ ("/admin/events/" <> T.pack (show (evId e)))
           , class_ "rounded bg-emerald-700 px-3 py-1 text-sm text-white hover:bg-emerald-800"
           ]
           "Edit"
 
-adminEditEvent :: Event -> Html ()
-adminEditEvent e = layout "Admin - Edit Event" $ do
+adminEditEvent :: Maybe User -> Event -> Html ()
+adminEditEvent mUser e = layout "Admin - Edit Event" mUser $ do
   h1_ [class_ "text-3xl font-semibold"] "Edit Event"
-  div_ [class_ "mt-4"] $
-    a_ [href_ "/admin", class_ "text-emerald-700 hover:underline"] "← Back to events"
   form_
     [ class_ "mt-6 space-y-4"
     , hxPost_ ("/admin/events/" <> T.pack (show (evId e)))
@@ -128,6 +252,15 @@ adminEditEvent e = layout "Admin - Edit Event" $ do
         , id_ "place"
         , name_ "place"
         , value_ (evPlace e)
+        , class_ "mt-1 block w-full rounded border border-stone-300 px-3 py-2"
+        ]
+    div_ $ do
+      label_ [for_ "category", class_ "block text-sm font-medium"] "Category"
+      input_
+        [ type_ "text"
+        , id_ "category"
+        , name_ "category"
+        , value_ (evCategory e)
         , class_ "mt-1 block w-full rounded border border-stone-300 px-3 py-2"
         ]
     div_ $ do
