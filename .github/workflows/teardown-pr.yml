@@ -32,9 +32,10 @@ jobs:
           CONTAINER_NAME="haskell-events-pr-${PR_NUM}"
           
           # Find container by name
-          CONTAINER_ID=$(scw container namespace container list \
-            --namespace-id "${{ secrets.SCALEWAY_NAMESPACE_ID }}" \
-            --output json | jq -r ".[] | select(.name == \"$CONTAINER_NAME\") | .id" | head -1)
+          CONTAINER_ID=$(scw container container list \
+            namespace-id="${{ secrets.SCALEWAY_NAMESPACE_ID }}" \
+            name="$CONTAINER_NAME" \
+            --output json | jq -r '.[0].id // empty')
           
           if [ -n "$CONTAINER_ID" ]; then
             just container-delete "$CONTAINER_ID"
@@ -55,7 +56,8 @@ jobs:
           
           # Find database by name
           DB_ID=$(scw sdb-sql database list \
-            --output json | jq -r ".[] | select(.name == \"$DB_NAME\") | .id" | head -1)
+            name="$DB_NAME" \
+            --output json | jq -r '.[0].id // empty')
           
           if [ -n "$DB_ID" ]; then
             just db-delete "$DB_ID"

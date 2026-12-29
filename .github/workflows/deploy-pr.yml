@@ -42,7 +42,7 @@ jobs:
           # Extract database ID for teardown
           DB_ID=$(jq -r '.id // empty' /tmp/db-info.json)
           
-          # Extract connection details (structure may vary)
+          # Extract connection details (sdb-sql response structure)
           DB_HOST=$(jq -r '.endpoints[0].host // .host // empty' /tmp/db-info.json)
           DB_PORT=$(jq -r '.endpoints[0].port // .port // "5432"' /tmp/db-info.json)
           DB_USER=$(jq -r '.user // .username // "postgres"' /tmp/db-info.json)

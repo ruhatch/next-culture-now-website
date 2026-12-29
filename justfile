@@ -26,34 +26,37 @@ push namespace tag="latest": image
     skopeo copy --policy ./policy.json --dest-creds "nologin:$SCW_SECRET_KEY" docker-archive:result-image docker://rg.fr-par.scw.cloud/{{namespace}}/next-culture-now-website:{{tag}}
 
 # Create a Serverless SQL database on Scaleway
-# Usage: just db-create <db-name>
-db-create db_name:
+# Usage: just db-create <db-name> [cpu-min=1] [cpu-max=2]
+db-create db_name cpu_min="1" cpu_max="2":
     scw sdb-sql database create \
-        --name "{{db_name}}" \
+        name="{{db_name}}" \
+        cpu-min="{{cpu_min}}" \
+        cpu-max="{{cpu_max}}" \
         --output json
 
 # Deploy a serverless container on Scaleway
 # Usage: just deploy-container <namespace-id> <container-name> <image> <db-host> <db-port> <db-user> <db-password> <db-name>
 deploy-container namespace_id container_name image db_host db_port db_user db_password db_name:
-    scw container namespace container create "{{container_name}}" \
-        --namespace-id "{{namespace_id}}" \
-        --image "{{image}}" \
-        --min-scale 0 \
-        --max-scale 1 \
-        --env "PORT=8080" \
-        --env "DB_HOST={{db_host}}" \
-        --env "DB_PORT={{db_port}}" \
-        --env "DB_USER={{db_user}}" \
-        --env "DB_PASSWORD={{db_password}}" \
-        --env "DB_NAME={{db_name}}" \
+    scw container container create \
+        namespace-id="{{namespace_id}}" \
+        name="{{container_name}}" \
+        image="{{image}}" \
+        environment-variables.PORT="8080" \
+        environment-variables.DB_HOST="{{db_host}}" \
+        environment-variables.DB_PORT="{{db_port}}" \
+        environment-variables.DB_USER="{{db_user}}" \
+        environment-variables.DB_PASSWORD="{{db_password}}" \
+        environment-variables.DB_NAME="{{db_name}}" \
+        min-scale=0 \
+        max-scale=1 \
         --output json
 
 # Delete a serverless container on Scaleway
 # Usage: just container-delete <container-id>
 container-delete container_id:
-    scw container namespace container delete "{{container_id}}"
+    scw container container delete "{{container_id}}"
 
 # Delete a Serverless SQL database on Scaleway
 # Usage: just db-delete <database-id>
 db-delete database_id:
-    scw sdb-sql database delete --database-id "{{database_id}}"
+    scw sdb-sql database delete "{{database_id}}"
