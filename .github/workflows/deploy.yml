@@ -9,10 +9,20 @@ jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
     steps:
-      - name: Build and push image
-        uses: ./.github/actions/build-and-push
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v27
         with:
-          namespace: ${{ secrets.SCALEWAY_NAMESPACE }}
-          tag: latest
+          extra_nix_config: |
+            accept-flake-config = true
+
+      - name: Install just
+        run: nix profile install nixpkgs#just
+
+      - name: Build and push image
         env:
-          SCALEWAY_SECRET_KEY: ${{ secrets.SCALEWAY_SECRET_KEY }}
+          SCW_SECRET_KEY: ${{ secrets.SCALEWAY_SECRET_KEY }}
+        run: |
+          just push "${{ secrets.SCALEWAY_NAMESPACE }}" latest

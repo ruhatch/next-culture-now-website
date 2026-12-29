@@ -47,3 +47,15 @@ deploy-container namespace_id container_name image db_host db_port db_user db_pa
         --env "DB_PASSWORD={{db_password}}" \
         --env "DB_NAME={{db_name}}" \
         --output json
+
+# Delete a serverless container on Scaleway
+# Usage: just container-delete <container-id>
+container-delete container_id:
+    scw container namespace container delete "{{container_id}}"
+
+# Delete a PostgreSQL database on Scaleway serverless SQL
+# Usage: just db-delete <instance-id> <db-name>
+db-delete instance_id db_name:
+    scw rdb database delete \
+        --instance-id "{{instance_id}}" \
+        --db-name "{{db_name}}"
