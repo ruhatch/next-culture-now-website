@@ -80,15 +80,11 @@ jobs:
           MERGED: ${{ github.event.pull_request.merged }}
         run: |
           if [ "$MERGED" = "true" ]; then
-            BODY="## Teardown Complete
-
-The testing deployment for this PR has been cleaned up (container and database deleted)."
+            BODY="## Teardown Complete\n\nThe testing deployment for this PR has been cleaned up (container and database deleted)."
           else
-            BODY="## Teardown Complete
-
-The testing deployment for this PR has been cleaned up (container and database deleted). The PR was closed without merging."
+            BODY="## Teardown Complete\n\nThe testing deployment for this PR has been cleaned up (container and database deleted). The PR was closed without merging."
           fi
-          
+          printf '%b' "$BODY" > /tmp/pr-comment.md
           gh api repos/${{ github.repository }}/issues/$PR_NUMBER/comments \
             -X POST \
-            -f body="$BODY"
+            -F body=@/tmp/pr-comment.md

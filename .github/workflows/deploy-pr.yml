@@ -90,20 +90,8 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           CONTAINER_URL: ${{ env.CONTAINER_URL }}
         run: |
+          BODY="## Testing Deployment\n\nA testing deployment is available for this PR:\n\n**${CONTAINER_URL}**\n\n- Admin page: ${CONTAINER_URL}/admin\n- Health check: ${CONTAINER_URL}/healthz\n\nThe deployment includes:\n- Container image built from PR #${PR_NUMBER}\n- Dedicated Serverless SQL database\n- Auto-seeded with sample events\n\nFeel free to test the admin page and update event details!"
+          printf '%b' "$BODY" > /tmp/pr-comment.md
           gh api repos/${{ github.repository }}/issues/$PR_NUMBER/comments \
             -X POST \
-            -f body="## Testing Deployment
-
-A testing deployment is available for this PR:
-
-**${CONTAINER_URL}**
-
-- Admin page: ${CONTAINER_URL}/admin
-- Health check: ${CONTAINER_URL}/healthz
-
-The deployment includes:
-- Container image built from PR #${PR_NUMBER}
-- Dedicated Serverless SQL database
-- Auto-seeded with sample events
-
-Feel free to test the admin page and update event details!"
+            -F body=@/tmp/pr-comment.md
