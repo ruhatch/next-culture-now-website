@@ -53,7 +53,7 @@ deploy-container namespace_id container_name image db_host db_port db_user db_pa
         scw container container update "$EXISTING" \
             image="{{image}}" \
             mvcpu-limit=250 \
-            memory-limit-bytes=268435456 \
+            memory-limit=256 \
             environment-variables.DB_HOST="{{db_host}}" \
             environment-variables.DB_PORT="{{db_port}}" \
             environment-variables.DB_USER="{{db_user}}" \
@@ -66,7 +66,7 @@ deploy-container namespace_id container_name image db_host db_port db_user db_pa
             name="{{container_name}}" \
             image="{{image}}" \
             mvcpu-limit=250 \
-            memory-limit-bytes=268435456 \
+            memory-limit=256 \
             environment-variables.DB_HOST="{{db_host}}" \
             environment-variables.DB_PORT="{{db_port}}" \
             environment-variables.DB_USER="{{db_user}}" \
