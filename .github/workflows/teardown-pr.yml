@@ -52,8 +52,17 @@ jobs:
         run: |
           PR_NUM=${{ github.event.pull_request.number }}
           DB_NAME="pr_${PR_NUM}_events"
-          just db-delete "${{ secrets.SCALEWAY_DB_INSTANCE_ID }}" "$DB_NAME" || true
-          echo "Deleted database: $DB_NAME"
+          
+          # Find database by name
+          DB_ID=$(scw sdb-sql database list \
+            --output json | jq -r ".[] | select(.name == \"$DB_NAME\") | .id" | head -1)
+          
+          if [ -n "$DB_ID" ]; then
+            just db-delete "$DB_ID"
+            echo "Deleted database: $DB_NAME ($DB_ID)"
+          else
+            echo "Database $DB_NAME not found, skipping"
+          fi
 
       - name: Comment on PR
         uses: actions/github-script@v7

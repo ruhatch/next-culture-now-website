@@ -25,13 +25,11 @@ image:
 push namespace tag="latest": image
     skopeo copy --policy ./policy.json --dest-creds "nologin:$SCW_SECRET_KEY" docker-archive:result-image docker://rg.fr-par.scw.cloud/{{namespace}}/next-culture-now-website:{{tag}}
 
-# Create a PostgreSQL database on Scaleway serverless SQL
-# Usage: just db-create <instance-id> <db-name>
-db-create instance_id db_name:
-    scw rdb database create \
+# Create a Serverless SQL database on Scaleway
+# Usage: just db-create <db-name>
+db-create db_name:
+    scw sdb-sql database create \
         --name "{{db_name}}" \
-        --instance-id "{{instance_id}}" \
-        --db-name "{{db_name}}" \
         --output json
 
 # Deploy a serverless container on Scaleway
@@ -55,9 +53,7 @@ deploy-container namespace_id container_name image db_host db_port db_user db_pa
 container-delete container_id:
     scw container namespace container delete "{{container_id}}"
 
-# Delete a PostgreSQL database on Scaleway serverless SQL
-# Usage: just db-delete <instance-id> <db-name>
-db-delete instance_id db_name:
-    scw rdb database delete \
-        --instance-id "{{instance_id}}" \
-        --db-name "{{db_name}}"
+# Delete a Serverless SQL database on Scaleway
+# Usage: just db-delete <database-id>
+db-delete database_id:
+    scw sdb-sql database delete --database-id "{{database_id}}"

@@ -37,13 +37,18 @@ jobs:
           SCW_DEFAULT_ZONE: fr-par-1
         run: |
           DB_NAME="pr_${{ github.event.pull_request.number }}_events"
-          just db-create "${{ secrets.SCALEWAY_DB_INSTANCE_ID }}" "$DB_NAME" > /tmp/db-info.json || true
+          just db-create "$DB_NAME" > /tmp/db-info.json || true
           
-          DB_HOST=$(jq -r '.host // empty' /tmp/db-info.json)
-          DB_PORT=$(jq -r '.port // empty' /tmp/db-info.json)
-          DB_USER=$(jq -r '.user // empty' /tmp/db-info.json)
+          # Extract database ID for teardown
+          DB_ID=$(jq -r '.id // empty' /tmp/db-info.json)
+          
+          # Extract connection details (structure may vary)
+          DB_HOST=$(jq -r '.endpoints[0].host // .host // empty' /tmp/db-info.json)
+          DB_PORT=$(jq -r '.endpoints[0].port // .port // "5432"' /tmp/db-info.json)
+          DB_USER=$(jq -r '.user // .username // "postgres"' /tmp/db-info.json)
           DB_PASSWORD=$(jq -r '.password // empty' /tmp/db-info.json)
           
+          echo "DB_ID=$DB_ID" >> $GITHUB_ENV
           echo "DB_HOST=$DB_HOST" >> $GITHUB_ENV
           echo "DB_PORT=$DB_PORT" >> $GITHUB_ENV
           echo "DB_USER=$DB_USER" >> $GITHUB_ENV
@@ -79,7 +84,7 @@ jobs:
             const prNumber = ${{ github.event.pull_request.number }};
             const containerUrl = process.env.CONTAINER_URL;
             
-            const body = `## Testing Deployment\n\nA testing deployment is available for this PR:\n\n**${containerUrl}**\n\n- Admin page: ${containerUrl}/admin\n- Health check: ${containerUrl}/healthz\n\nThe deployment includes:\n- Container image built from PR #${prNumber}\n- Dedicated PostgreSQL database\n- Auto-seeded with sample events\n\nFeel free to test the admin page and update event details!`;
+            const body = `## Testing Deployment\n\nA testing deployment is available for this PR:\n\n**${containerUrl}**\n\n- Admin page: ${containerUrl}/admin\n- Health check: ${containerUrl}/healthz\n\nThe deployment includes:\n- Container image built from PR #${prNumber}\n- Dedicated Serverless SQL database\n- Auto-seeded with sample events\n\nFeel free to test the admin page and update event details!`;
             
             github.rest.issues.createComment({
               owner: context.repo.owner,
