@@ -1,3 +1,5 @@
+set dotenv-load := true
+
 default:
     @just --list
 
@@ -21,4 +23,4 @@ image:
 
 # Push to Scaleway Container Registry, e.g. `just push my-namespace`
 push namespace tag="latest": image
-    skopeo copy --dest-creds "nologin:$SCW_SECRET_KEY" docker-archive:result-image docker://rg.fr-par.scw.cloud/{{namespace}}/haskell-events:{{tag}}
+    skopeo copy --policy ./policy.json --dest-creds "nologin:$SCW_SECRET_KEY" docker-archive:result-image docker://rg.fr-par.scw.cloud/{{namespace}}/next-culture-now-website:{{tag}}
