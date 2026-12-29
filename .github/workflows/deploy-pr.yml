@@ -50,7 +50,7 @@ jobs:
           DB_ID=$(jq -r '.id' /tmp/db-info.json)
           DB_HOST="${DB_ID}.pg.sdb.fr-par.scw.cloud"
           DB_PORT="5432"
-          DB_USER="postgres"
+          DB_USER="${{ secrets.PROD_DB_USER }}"
           # Use Scaleway secret key as DB password (sdb-sql doesn't return a password)
           DB_PASSWORD="${SCW_SECRET_KEY}"
           
