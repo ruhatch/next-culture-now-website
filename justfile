@@ -25,31 +25,55 @@ image:
 push namespace tag="latest": image
     skopeo copy --policy ./policy.json --dest-creds "nologin:$SCW_SECRET_KEY" docker-archive:result-image docker://rg.fr-par.scw.cloud/{{namespace}}/next-culture-now-website:{{tag}}
 
-# Create a Serverless SQL database on Scaleway
+# Create a Serverless SQL database on Scaleway (idempotent: skips if exists)
 # Usage: just db-create <db-name> [cpu-min=1] [cpu-max=2]
 db-create db_name cpu_min="1" cpu_max="2":
-    scw sdb-sql database create \
-        name="{{db_name}}" \
-        cpu-min="{{cpu_min}}" \
-        cpu-max="{{cpu_max}}" \
-        --output json
+    #!/usr/bin/env bash
+    set -euo pipefail
+    EXISTING=$(scw sdb-sql database list name="{{db_name}}" --output json | jq -r '.[0].id // empty')
+    if [ -n "$EXISTING" ]; then
+        echo "Database {{db_name}} already exists: $EXISTING"
+        scw sdb-sql database get "$EXISTING" --output json
+    else
+        scw sdb-sql database create \
+            name="{{db_name}}" \
+            cpu-min="{{cpu_min}}" \
+            cpu-max="{{cpu_max}}" \
+            --output json
+    fi
 
-# Deploy a serverless container on Scaleway
+# Deploy or update a serverless container on Scaleway (idempotent)
 # Usage: just deploy-container <namespace-id> <container-name> <image> <db-host> <db-port> <db-user> <db-password> <db-name>
 deploy-container namespace_id container_name image db_host db_port db_user db_password db_name:
-    scw container container create \
-        namespace-id="{{namespace_id}}" \
-        name="{{container_name}}" \
-        image="{{image}}" \
-        environment-variables.PORT="8080" \
-        environment-variables.DB_HOST="{{db_host}}" \
-        environment-variables.DB_PORT="{{db_port}}" \
-        environment-variables.DB_USER="{{db_user}}" \
-        environment-variables.DB_PASSWORD="{{db_password}}" \
-        environment-variables.DB_NAME="{{db_name}}" \
-        min-scale=0 \
-        max-scale=1 \
-        --output json
+    #!/usr/bin/env bash
+    set -euo pipefail
+    EXISTING=$(scw container container list namespace-id="{{namespace_id}}" name="{{container_name}}" --output json | jq -r '.[0].id // empty')
+    if [ -n "$EXISTING" ]; then
+        echo "Container {{container_name}} already exists: $EXISTING, updating..."
+        scw container container update "$EXISTING" \
+            image="{{image}}" \
+            environment-variables.PORT="8080" \
+            environment-variables.DB_HOST="{{db_host}}" \
+            environment-variables.DB_PORT="{{db_port}}" \
+            environment-variables.DB_USER="{{db_user}}" \
+            environment-variables.DB_PASSWORD="{{db_password}}" \
+            environment-variables.DB_NAME="{{db_name}}" \
+            --output json
+    else
+        scw container container create \
+            namespace-id="{{namespace_id}}" \
+            name="{{container_name}}" \
+            image="{{image}}" \
+            environment-variables.PORT="8080" \
+            environment-variables.DB_HOST="{{db_host}}" \
+            environment-variables.DB_PORT="{{db_port}}" \
+            environment-variables.DB_USER="{{db_user}}" \
+            environment-variables.DB_PASSWORD="{{db_password}}" \
+            environment-variables.DB_NAME="{{db_name}}" \
+            min-scale=0 \
+            max-scale=1 \
+            --output json
+    fi
 
 # Delete a serverless container on Scaleway
 # Usage: just container-delete <container-id>
