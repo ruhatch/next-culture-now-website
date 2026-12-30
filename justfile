@@ -65,7 +65,7 @@ deploy-container namespace_id container_name image db_host db_port db_user db_pa
             memory-limit-bytes=0.25GB \
             environment-variables.DB_HOST="{{db_host}}" \
             environment-variables.DB_PORT="{{db_port}}" \
-            environment-variables.DB_USER="{{db_user}}" \
+            secret-environment-variables.DB_USER="{{db_user}}" \
             secret-environment-variables.DB_PASSWORD="{{db_password}}" \
             environment-variables.DB_NAME="{{db_name}}" \
             $ADMIN_ARGS \
@@ -79,7 +79,7 @@ deploy-container namespace_id container_name image db_host db_port db_user db_pa
             memory-limit-bytes=0.25GB \
             environment-variables.DB_HOST="{{db_host}}" \
             environment-variables.DB_PORT="{{db_port}}" \
-            environment-variables.DB_USER="{{db_user}}" \
+            secret-environment-variables.DB_USER="{{db_user}}" \
             secret-environment-variables.DB_PASSWORD="{{db_password}}" \
             environment-variables.DB_NAME="{{db_name}}" \
             $ADMIN_ARGS \

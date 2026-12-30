@@ -50,8 +50,8 @@ jobs:
           DB_ID=$(jq -r '.id' /tmp/db-info.json)
           DB_HOST="${DB_ID}.pg.sdb.fr-par.scw.cloud"
           DB_PORT="5432"
-          DB_USER="admin"
-          DB_PASSWORD="admin"
+          DB_USER="${{ secrets.PROD_DB_USER }}"
+          DB_PASSWORD="${{ secrets.SCALEWAY_SECRET_KEY }}"
           ADMIN_EMAIL="admin@example.com"
           ADMIN_PASSWORD="admin"
           
