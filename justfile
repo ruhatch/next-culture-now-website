@@ -48,11 +48,15 @@ db-create db_name cpu_min="1" cpu_max="2":
     fi
 
 # Deploy or update a serverless container on Scaleway (idempotent)
-# Usage: just deploy-container <namespace-id> <container-name> <image> <db-host> <db-port> <db-user> <db-password> <db-name>
-deploy-container namespace_id container_name image db_host db_port db_user db_password db_name:
+# Usage: just deploy-container <namespace-id> <container-name> <image> <db-host> <db-port> <db-user> <db-password> <db-name> [admin-email] [admin-password]
+deploy-container namespace_id container_name image db_host db_port db_user db_password db_name admin_email="" admin_password="":
     #!/usr/bin/env bash
     set -euo pipefail
     EXISTING=$(scw container container list namespace-id="{{namespace_id}}" name="{{container_name}}" --output json | jq -r '.[0].id // empty')
+    ADMIN_ARGS=""
+    if [ -n "{{admin_email}}" ]; then
+        ADMIN_ARGS="environment-variables.ADMIN_EMAIL=\"{{admin_email}}\" secret-environment-variables.ADMIN_PASSWORD=\"{{admin_password}}\""
+    fi
     if [ -n "$EXISTING" ]; then
         echo "Container {{container_name}} already exists: $EXISTING, updating..." >&2
         OUTPUT=$(scw container container update "$EXISTING" \
@@ -62,8 +66,9 @@ deploy-container namespace_id container_name image db_host db_port db_user db_pa
             environment-variables.DB_HOST="{{db_host}}" \
             environment-variables.DB_PORT="{{db_port}}" \
             environment-variables.DB_USER="{{db_user}}" \
-            environment-variables.DB_PASSWORD="{{db_password}}" \
+            secret-environment-variables.DB_PASSWORD="{{db_password}}" \
             environment-variables.DB_NAME="{{db_name}}" \
+            $ADMIN_ARGS \
             --output json)
     else
         OUTPUT=$(scw container container create \
@@ -75,8 +80,9 @@ deploy-container namespace_id container_name image db_host db_port db_user db_pa
             environment-variables.DB_HOST="{{db_host}}" \
             environment-variables.DB_PORT="{{db_port}}" \
             environment-variables.DB_USER="{{db_user}}" \
-            environment-variables.DB_PASSWORD="{{db_password}}" \
+            secret-environment-variables.DB_PASSWORD="{{db_password}}" \
             environment-variables.DB_NAME="{{db_name}}" \
+            $ADMIN_ARGS \
             min-scale=0 \
             max-scale=1 \
             --output json)

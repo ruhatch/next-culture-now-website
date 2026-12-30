@@ -50,15 +50,18 @@ jobs:
           DB_ID=$(jq -r '.id' /tmp/db-info.json)
           DB_HOST="${DB_ID}.pg.sdb.fr-par.scw.cloud"
           DB_PORT="5432"
-          DB_USER="${{ secrets.PROD_DB_USER }}"
-          # Use Scaleway secret key as DB password (sdb-sql doesn't return a password)
-          DB_PASSWORD="${SCW_SECRET_KEY}"
+          DB_USER="admin"
+          DB_PASSWORD="admin"
+          ADMIN_EMAIL="admin@example.com"
+          ADMIN_PASSWORD="admin"
           
           echo "DB_HOST=$DB_HOST" >> $GITHUB_ENV
           echo "DB_PORT=$DB_PORT" >> $GITHUB_ENV
           echo "DB_USER=$DB_USER" >> $GITHUB_ENV
           echo "DB_PASSWORD=$DB_PASSWORD" >> $GITHUB_ENV
           echo "DB_NAME=$DB_NAME" >> $GITHUB_ENV
+          echo "ADMIN_EMAIL=$ADMIN_EMAIL" >> $GITHUB_ENV
+          echo "ADMIN_PASSWORD=$ADMIN_PASSWORD" >> $GITHUB_ENV
 
       - name: Deploy serverless container
         env:
@@ -79,7 +82,9 @@ jobs:
             "$DB_PORT" \
             "$DB_USER" \
             "$DB_PASSWORD" \
-            "$DB_NAME" | tee /tmp/container-info.json
+            "$DB_NAME" \
+            "$ADMIN_EMAIL" \
+            "$ADMIN_PASSWORD" | tee /tmp/container-info.json
           
           CONTAINER_URL=$(jq -r '.public_endpoint // empty' /tmp/container-info.json)
           echo "CONTAINER_URL=$CONTAINER_URL" >> $GITHUB_ENV
