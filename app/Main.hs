@@ -1,11 +1,8 @@
 {-# LANGUAGE TemplateHaskell #-}
-{-# LANGUAGE TypeApplications #-}
 
 module Main (main) where
 
-import Crypto.Hash (hash, HashAlgorithm(..), SHA256, Digest)
-import Crypto.Random (getRandomBytes)
-import Crypto.Error (eitherCryptoError)
+import Crypto.Hash.SHA256 (hash)
 import Data.ByteString (ByteString)
 import Data.ByteString.Lazy qualified as BL
 import Data.FileEmbed (embedFile)
@@ -22,6 +19,8 @@ import Database.PostgreSQL.Simple qualified as PG
 import Lucid (Html, renderText)
 import Network.HTTP.Types (status400, status401, status404)
 import System.Environment (lookupEnv)
+import System.IO (withBinaryFile, IOMode(..))
+import System.IO qualified as IO
 import Text.Read (readMaybe)
 import Views
 import Web.Scotty
@@ -60,7 +59,12 @@ toUser row = User
       Attendee -> Attendee
   }
 
--- Generate a random session token using cryptonite.
+-- Generate random bytes from /dev/urandom.
+getRandomBytes :: Int -> IO ByteString
+getRandomBytes n = withBinaryFile "/dev/urandom" ReadMode $ \h ->
+  BL.toStrict <$> BL.hGet h (fromIntegral n)
+
+-- Generate a random session token.
 generateToken :: IO Text
 generateToken = do
   bytes <- getRandomBytes 32
@@ -105,8 +109,8 @@ hp password = do
   salt <- getRandomBytes 16
   let saltHex = toHexText salt
       combined = encodeUtf8 password <> salt
-      hashDigest = hash combined :: Digest SHA256
-      hashHex = T.pack (show hashDigest)
+      hashBytes = hash combined
+      hashHex = toHexText hashBytes
   return (saltHex <> "$" <> hashHex)
 
 -- Verify a password against a stored hash.
@@ -119,8 +123,7 @@ vp password storedHash = do
         Left _ -> return False
         Right saltBytes -> do
           let combined = encodeUtf8 password <> saltBytes
-              computedDigest = hash combined :: Digest SHA256
-              computedHex = T.pack (show computedDigest)
+              computedHex = toHexText (hash combined)
           return (computedHex == hashHex)
     _ -> return False
 
