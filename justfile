@@ -93,6 +93,14 @@ deploy-container namespace_id container_name image db_host db_port db_user db_pa
     fi
     echo "$OUTPUT"
 
+# Run Playwright tests (starts local PostgreSQL + app automatically)
+test *args="":
+    ./scripts/run-tests.sh {{args}}
+
+# Install Playwright browsers only
+test-install:
+    npx playwright install chromium --with-deps
+
 # Delete a serverless container on Scaleway
 # Usage: just container-delete <container-id>
 container-delete container_id:

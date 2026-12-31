@@ -247,10 +247,8 @@ registerPage mUser = layout "Register" mUser $ do
   errorDiv
   form_
     [ class_ "mt-6 space-y-4"
-    , hxPost_ "/register"
-    , hxTarget_ "#error-message"
-    , hxSwap_ "innerHTML"
-    , hxDisabledElt_ "find input, button"
+    , method_ "post"
+    , action_ "/register"
     ] $ do
     div_ $ do
       label_ [for_ "email", class_ "block text-sm font-medium"] "Email"

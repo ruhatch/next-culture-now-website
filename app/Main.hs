@@ -72,13 +72,13 @@ getRandomBytes :: Int -> IO ByteString
 getRandomBytes n = withBinaryFile "/dev/urandom" ReadMode $ \h ->
   BL.toStrict <$> BL.hGet h (fromIntegral n)
 
--- Generate a random session token.
+-- Generate a random session token (hex-encoded to avoid UTF-8 issues).
 generateToken :: IO Text
 generateToken = do
   bytes <- getRandomBytes 32
-  return $ decodeUtf8 bytes
+  return $ toHexText bytes
 
--- Generate a short pass code for guest passes.
+-- Generate a short pass code for guest passes (hex-encoded).
 generatePassCode :: IO Text
 generatePassCode = do
   bytes <- getRandomBytes 8
@@ -304,13 +304,12 @@ main = do
       mUserRow <- liftIO $ withDb $ \conn -> getUserByEmail conn email
       case mUserRow of
         Nothing -> do
-          status status401
+          -- Return 200 so htmx swaps the error (htmx doesn't swap on 4xx)
           html $ renderText $ div_ [class_ "text-red-800"] "Invalid email or password"
         Just userRow -> do
           valid <- liftIO $ vp password (urPasswordHash userRow)
           if not valid
             then do
-              status status401
               html $ renderText $ div_ [class_ "text-red-800"] "Invalid email or password"
             else if not (urVerified userRow)
               then do
@@ -318,17 +317,18 @@ main = do
                 vToken <- liftIO generateToken
                 liftIO $ withDb $ \conn -> createEmailVerification conn (urId userRow) vToken
                 let verifyUrl = "/verify/" <> vToken
-                status status403
                 html $ renderText $ div_ [class_ "text-amber-800"] $
                   "Please verify your email first. " <>
-                  span_ [class_ "underline"] "Click here to resend verification: " <>
+                  span_ [] "Click here to resend verification: " <>
                   a_ [href_ verifyUrl, class_ "underline font-mono text-xs"] (toHtml verifyUrl)
               else do
                 token <- liftIO generateToken
                 expiresAt <- liftIO computeExpiry
                 liftIO $ withDb $ \conn -> createSession conn token (urId userRow) expiresAt
                 setSessionCookie token
-                redirect "/"
+                -- Use HX-Redirect so htmx does a full page navigation
+                setHeader "HX-Redirect" "/"
+                html ""
     get "/register" $ do
       mUser <- getCurrentUser
       page (registerPage mUser)
@@ -338,8 +338,10 @@ main = do
       mExisting <- liftIO $ withDb $ \conn -> getUserByEmail conn email
       case mExisting of
         Just _ -> do
-          status status400
-          html $ renderText $ div_ [class_ "text-red-800"] "Email already registered"
+          -- Regular form submit: render a simple error page
+          html $ renderText $ div_ [class_ "p-4"] $
+            div_ [class_ "text-red-800"] "Email already registered. "
+            >> a_ [href_ "/login", class_ "underline"] "Go to login"
         Nothing -> do
           hash <- liftIO $ hp password
           userId <- liftIO $ withDb $ \conn -> createUser conn email hash Attendee
