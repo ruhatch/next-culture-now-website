@@ -7,7 +7,6 @@ module Database
   , Role (..)
   , PassType (..)
   , withDb
-  , initDb
   , getEvents
   , getEventsByCategory
   , getEventById
@@ -161,78 +160,6 @@ withDb :: (Connection -> IO a) -> IO a
 withDb f = do
   ci <- connectInfoFromEnv
   bracket (connect ci) close f
-
-initDb :: Connection -> IO ()
-initDb conn = do
-  -- Events table with category
-  _ <- execute_ conn
-    "CREATE TABLE IF NOT EXISTS events (\
-    \  id SERIAL PRIMARY KEY,\
-    \  title TEXT NOT NULL,\
-    \  date TEXT NOT NULL,\
-    \  place TEXT NOT NULL,\
-    \  category TEXT NOT NULL DEFAULT 'general')"
-  _ <- execute_ conn "ALTER TABLE events ADD COLUMN IF NOT EXISTS category TEXT NOT NULL DEFAULT 'general'"
-  -- Users table with verified flag
-  _ <- execute_ conn
-    "CREATE TABLE IF NOT EXISTS users (\
-    \  id SERIAL PRIMARY KEY,\
-    \  email TEXT NOT NULL UNIQUE,\
-    \  password_hash TEXT NOT NULL,\
-    \  role TEXT NOT NULL DEFAULT 'attendee',\
-    \  verified BOOLEAN NOT NULL DEFAULT FALSE,\
-    \  created_at TIMESTAMP DEFAULT NOW())"
-  _ <- execute_ conn "ALTER TABLE users ADD COLUMN IF NOT EXISTS verified BOOLEAN NOT NULL DEFAULT FALSE"
-  -- Sessions table
-  _ <- execute_ conn
-    "CREATE TABLE IF NOT EXISTS sessions (\
-    \  token TEXT PRIMARY KEY,\
-    \  user_id INT NOT NULL REFERENCES users(id),\
-    \  expires_at TIMESTAMP NOT NULL)"
-  -- Email verifications table
-  _ <- execute_ conn
-    "CREATE TABLE IF NOT EXISTS email_verifications (\
-    \  id SERIAL PRIMARY KEY,\
-    \  user_id INT NOT NULL REFERENCES users(id),\
-    \  token TEXT NOT NULL UNIQUE,\
-    \  created_at TIMESTAMP DEFAULT NOW())"
-  -- Passes table: pass bundles (5-class, 10-class packs)
-  -- user_id is NULL for guest passes (identified by pass_code)
-  -- First, check if the old schema exists (has event_id column) and drop it
-  oldSchema <- do
-    rows <- query_ conn
-      "SELECT column_name FROM information_schema.columns\
-      \ WHERE table_name = 'passes' AND column_name = 'event_id'" :: IO [Only Text]
-    return (not (null rows) :: Bool)
-  if oldSchema
-    then do
-      putStrLn "Detected old passes table schema, dropping and recreating..."
-      _ <- execute_ conn "DROP TABLE passes CASCADE"
-      return ()
-    else return ()
-  _ <- execute_ conn
-    "CREATE TABLE IF NOT EXISTS passes (\
-    \  id SERIAL PRIMARY KEY,\
-    \  user_id INT REFERENCES users(id),\
-    \  pass_code TEXT UNIQUE,\
-    \  pass_type TEXT NOT NULL,\
-    \  total_classes INT NOT NULL,\
-    \  remaining_classes INT NOT NULL,\
-    \  created_at TIMESTAMP DEFAULT NOW())"
-  -- Ensure new columns exist (for tables created with partial schema)
-  _ <- execute_ conn "ALTER TABLE passes ADD COLUMN IF NOT EXISTS pass_code TEXT UNIQUE"
-  _ <- execute_ conn "ALTER TABLE passes ADD COLUMN IF NOT EXISTS pass_type TEXT NOT NULL DEFAULT '5-class'"
-  _ <- execute_ conn "ALTER TABLE passes ADD COLUMN IF NOT EXISTS total_classes INT NOT NULL DEFAULT 5"
-  _ <- execute_ conn "ALTER TABLE passes ADD COLUMN IF NOT EXISTS remaining_classes INT NOT NULL DEFAULT 5"
-  -- Orders table: individual event bookings against a pass (or single event)
-  _ <- execute_ conn
-    "CREATE TABLE IF NOT EXISTS orders (\
-    \  id SERIAL PRIMARY KEY,\
-    \  user_id INT REFERENCES users(id),\
-    \  pass_id INT REFERENCES passes(id),\
-    \  event_id INT NOT NULL REFERENCES events(id),\
-    \  created_at TIMESTAMP DEFAULT NOW())"
-  return ()
 
 getEvents :: Connection -> IO [EventRow]
 getEvents conn =

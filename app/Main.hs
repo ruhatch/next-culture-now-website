@@ -230,7 +230,6 @@ main = do
   port <- maybe 8080 id . (>>= readMaybe) <$> lookupEnv "PORT"
   putStrLn ("listening on port " <> show port)
   withDb $ \conn -> do
-    initDb conn
     -- Seed admin user (auto-verified)
     adminEmail <- lookupEnv "ADMIN_EMAIL"
     adminPassword <- lookupEnv "ADMIN_PASSWORD"

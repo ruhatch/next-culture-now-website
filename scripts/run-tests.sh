@@ -52,6 +52,11 @@ done
 
 # Create test database
 createdb -h /tmp -p $TEST_DB_PORT -U postgres "$TEST_DB_NAME" 2>/dev/null || true
+
+# Run migrations
+echo "=== Running migrations ==="
+./scripts/migrate.sh /tmp $TEST_DB_PORT postgres "" "$TEST_DB_NAME"
+
 echo "=== Building app ==="
 # Compile Tailwind first
 tailwindcss -i css/input.css -o static/app.css --minify 2>/dev/null

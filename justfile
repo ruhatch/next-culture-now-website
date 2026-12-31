@@ -93,6 +93,25 @@ deploy-container namespace_id container_name image db_host db_port db_user db_pa
     fi
     echo "$OUTPUT"
 
+# Run pending database migrations
+# Usage: just migrate [db-host] [db-port] [db-user] [db-password] [db-name]
+migrate db_host="${DB_HOST:-localhost}" db_port="${DB_PORT:-5432}" db_user="${DB_USER:-postgres}" db_password="${DB_PASSWORD:-}" db_name="${DB_NAME:-events}":
+    ./scripts/migrate.sh {{db_host}} {{db_port}} {{db_user}} {{db_password}} {{db_name}}
+
+# Reset database: drop, recreate, and run all migrations from scratch
+# Usage: just db-reset [db-host] [db-port] [db-user] [db-password] [db-name]
+db-reset db_host="${DB_HOST:-localhost}" db_port="${DB_PORT:-5432}" db_user="${DB_USER:-postgres}" db_password="${DB_PASSWORD:-}" db_name="${DB_NAME:-events}":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export PGPASSWORD="{{db_password}}"
+    echo "Dropping database {{db_name}}..."
+    dropdb -h {{db_host}} -p {{db_port}} -U {{db_user}} --if-exists {{db_name}}
+    echo "Creating database {{db_name}}..."
+    createdb -h {{db_host}} -p {{db_port}} -U {{db_user}} {{db_name}}
+    echo "Running migrations..."
+    ./scripts/migrate.sh {{db_host}} {{db_port}} {{db_user}} {{db_password}} {{db_name}}
+    echo "Database reset complete."
+
 # Run Playwright tests (starts local PostgreSQL + app automatically)
 test *args="":
     ./scripts/run-tests.sh {{args}}
