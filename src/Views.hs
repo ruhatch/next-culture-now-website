@@ -77,11 +77,11 @@ spinner = div_
   , id_ "spinner"
   ] ""
 
--- Error message container (empty by default, filled via htmx)
+-- Error message container (filled via htmx; empty div is invisible due to no content)
 errorDiv :: Html ()
 errorDiv = div_
   [ id_ "error-message"
-  , class_ "mt-4 p-3 rounded bg-red-100 text-red-800 text-sm empty:hidden"
+  , class_ "mt-4 text-sm"
   ] ""
 
 -- Success toast container for growl-style notifications
@@ -426,7 +426,6 @@ checkoutGuestUsePassPage event = layout "Use Pass Code" Nothing $ do
     , hxSwap_ "innerHTML"
     , hxDisabledElt_ "find input, button"
     , class_ "mt-6 space-y-4"
-    , hs_ "on htmx:afterRequest if event.detail.successful then wait 2s then set location to '/events'"
     ] $ do
     div_ $ do
       label_ [for_ "pass_code", class_ "block text-sm font-medium"] "Pass Code"
@@ -437,7 +436,6 @@ checkoutGuestUsePassPage event = layout "Use Pass Code" Nothing $ do
         , required_ ""
         , placeholder_ "Enter your pass code"
         , class_ "mt-1 block w-full rounded border border-stone-300 px-3 py-2 font-mono"
-        , hs_ "on htmx:afterRequest if event.detail.successful then set my value to '' else add .hidden to #error-message"
         ]
     div_ $
       button_ [type_ "submit", class_ "rounded bg-emerald-700 px-4 py-2 text-white hover:bg-emerald-800 flex items-center gap-2"] $ do

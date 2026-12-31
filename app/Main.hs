@@ -526,19 +526,18 @@ main = do
           mPass <- liftIO $ withDb $ \conn -> getPassByCode conn passCode
           case mPass of
             Nothing -> do
-              status status404
+              -- Return 200 so htmx swaps the error message (htmx doesn't swap on 4xx/5xx by default)
               html $ renderText $ div_ [class_ "text-red-800"] "Invalid pass code. Please check and try again."
             Just passRow -> do
               if prRemainingClasses passRow <= 0
                 then do
-                  status status400
                   html $ renderText $ div_ [class_ "text-red-800"] "This pass has no classes remaining"
                 else do
                   liftIO $ withDb $ \conn -> usePass conn (prId passRow)
                   _ <- liftIO $ withDb $ \conn -> createOrder conn Nothing (Just (prId passRow)) evtId
                   clearCookie "checkout_event"
                   clearCookie "checkout_guest"
-                  html $ renderText $ div_ [class_ "text-emerald-800"] "Pass applied successfully! Redirecting..."
+                  redirect "/events"
 
     get "/checkout/guest/buy-pass/:eventId" $ do
       eventId <- pathParam "eventId"
@@ -600,7 +599,7 @@ main = do
                 Nothing -> redirect "/events"
                 Just row -> do
                   passRow <- liftIO $ withDb $ \conn -> do
-                    rows <- PG.query conn "SELECT id, user_id, pass_code, pass_type, total_classes, remaining_classes, created_at FROM passes WHERE id = ?" (Only passId)
+                    rows <- PG.query conn "SELECT id, user_id, pass_code, pass_type, total_classes, remaining_classes, created_at::text FROM passes WHERE id = ?" (Only passId) :: IO [PassRow]
                     return $ case rows of
                       [] -> Nothing
                       (r : _) -> Just r
@@ -617,7 +616,7 @@ main = do
                 Nothing -> redirect "/events"
                 Just row -> do
                   passRow <- liftIO $ withDb $ \conn -> do
-                    rows <- PG.query conn "SELECT id, user_id, pass_code, pass_type, total_classes, remaining_classes, created_at FROM passes WHERE id = ?" (Only passId)
+                    rows <- PG.query conn "SELECT id, user_id, pass_code, pass_type, total_classes, remaining_classes, created_at::text FROM passes WHERE id = ?" (Only passId) :: IO [PassRow]
                     return $ case rows of
                       [] -> Nothing
                       (r : _) -> Just r

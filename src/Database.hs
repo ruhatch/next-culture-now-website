@@ -281,7 +281,7 @@ createSession conn token userId expiresAt = do
 
 getSession :: Connection -> Text -> IO (Maybe SessionRow)
 getSession conn token = do
-  rows <- query conn "SELECT token, user_id, expires_at FROM sessions WHERE token = ?" (Only token)
+  rows <- query conn "SELECT token, user_id, expires_at::text FROM sessions WHERE token = ?" (Only token)
   return $ case rows of
     []      -> Nothing
     (r : _) -> Just r
@@ -300,7 +300,7 @@ createPass conn mUserId mCode passType total remaining = do
 getPassByCode :: Connection -> Text -> IO (Maybe PassRow)
 getPassByCode conn code = do
   rows <- query conn
-    "SELECT id, user_id, pass_code, pass_type, total_classes, remaining_classes, created_at FROM passes WHERE pass_code = ?"
+    "SELECT id, user_id, pass_code, pass_type, total_classes, remaining_classes, created_at::text FROM passes WHERE pass_code = ?"
     (Only code)
   return $ case rows of
     []      -> Nothing
@@ -309,7 +309,7 @@ getPassByCode conn code = do
 getUserPasses :: Connection -> Int -> IO [PassRow]
 getUserPasses conn userId =
   query conn
-    "SELECT id, user_id, pass_code, pass_type, total_classes, remaining_classes, created_at FROM passes WHERE user_id = ? AND remaining_classes > 0 ORDER BY id"
+    "SELECT id, user_id, pass_code, pass_type, total_classes, remaining_classes, created_at::text FROM passes WHERE user_id = ? AND remaining_classes > 0 ORDER BY id"
     (Only userId)
 
 usePass :: Connection -> Int -> IO ()
@@ -329,7 +329,7 @@ createOrder conn mUserId mPassId eventId = do
 getUserOrders :: Connection -> Int -> IO [OrderRow]
 getUserOrders conn userId =
   query conn
-    "SELECT id, user_id, pass_id, event_id, created_at FROM orders WHERE user_id = ? ORDER BY id"
+    "SELECT id, user_id, pass_id, event_id, created_at::text FROM orders WHERE user_id = ? ORDER BY id"
     (Only userId)
 
 createEmailVerification :: Connection -> Int -> Text -> IO ()
