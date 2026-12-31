@@ -2,7 +2,10 @@ module Views
   ( Event (..)
   , User (..)
   , homePage
+  , eventsWidget
   , eventList
+  , allEventsPage
+  , eventDetailPage
   , aboutPage
   , yogaPage
   , possibilityManagementPage
@@ -101,8 +104,29 @@ layout pageTitle mUser content = doctypehtml_ $ do
     navBar mUser
     main_ [class_ "mx-auto max-w-2xl p-6"] content
 
+-- Reusable events widget: clickable cards with hover effect.
+-- Used on home, yoga, possibility-management, and all-events pages.
+eventsWidget :: [Event] -> Html ()
+eventsWidget evs = div_ [class_ "space-y-3"] $
+  mapM_ eventCard evs
+  where
+    eventCard :: Event -> Html ()
+    eventCard e = a_
+      [ href_ ("/events/" <> T.pack (show (evId e)))
+      , class_ "block p-4 rounded-lg border border-stone-200 bg-white hover:bg-stone-100 hover:border-stone-300 transition-colors cursor-pointer"
+      ] $ do
+      div_ [class_ "font-medium text-stone-900"] (toHtml (evTitle e))
+      div_ [class_ "text-sm text-stone-600 mt-1"] $
+        toHtml (evDate e <> " - " <> evPlace e)
+      div_ [class_ "text-xs text-stone-400 mt-2"] $
+        toHtml (evCategory e)
+
+-- Legacy eventList for htmx-loaded fragments (kept for backwards compat)
+eventList :: [Event] -> Html ()
+eventList = eventsWidget
+
 homePage :: Maybe User -> [Event] -> Html ()
-homePage mUser _ = layout "Events" mUser $ do
+homePage mUser evs = layout "Events" mUser $ do
   h1_ [class_ "text-3xl font-semibold"] "Next Culture Now"
   p_ [class_ "mt-2 text-stone-600"] "Yoga and transformational spaces"
   button_
@@ -111,26 +135,37 @@ homePage mUser _ = layout "Events" mUser $ do
     ]
     "About"
   p_ [id_ "about", class_ "hidden mt-2 text-sm"] "Small, low-carbon, UK/EU hosted."
-  div_
-    [ id_ "events"
-    , class_ "mt-6"
-    , hxGet_ "/events"
-    , hxTrigger_ "load"
-    , hxSwap_ "innerHTML"
-    ]
-    (p_ [class_ "text-stone-500"] "Loading events...")
+  div_ [class_ "mt-6"] $
+    eventsWidget evs
 
-eventList :: [Event] -> Html ()
-eventList evs = ul_ [class_ "divide-y divide-stone-200"] $
-  mapM_ row evs
-  where
-    row :: Event -> Html ()
-    row e = li_ [class_ "py-3"] $ do
-      div_ [class_ "font-medium"] (toHtml (evTitle e))
-      div_ [class_ "text-sm text-stone-600"] $
-        toHtml (evDate e <> " - " <> evPlace e)
-      div_ [class_ "text-xs text-stone-400 mt-1"] $
+allEventsPage :: Maybe User -> [Event] -> Html ()
+allEventsPage mUser evs = layout "All Events" mUser $ do
+  h1_ [class_ "text-3xl font-semibold"] "All Events"
+  p_ [class_ "mt-2 text-stone-600"] "Browse all upcoming events"
+  div_ [class_ "mt-6"] $
+    eventsWidget evs
+
+eventDetailPage :: Maybe User -> Event -> Html ()
+eventDetailPage mUser e = layout (evTitle e) mUser $ do
+  a_ [href_ "/events", class_ "text-sm text-emerald-700 hover:underline"] "← Back to all events"
+  div_ [class_ "mt-6 p-6 rounded-lg border border-stone-200 bg-white"] $ do
+    h1_ [class_ "text-3xl font-semibold"] (toHtml (evTitle e))
+    div_ [class_ "mt-4 space-y-2"] $ do
+      p_ [class_ "text-stone-600"] $ do
+        span_ [class_ "font-medium"] "Date: "
+        toHtml (evDate e)
+      p_ [class_ "text-stone-600"] $ do
+        span_ [class_ "font-medium"] "Place: "
+        toHtml (evPlace e)
+      p_ [class_ "text-stone-600"] $ do
+        span_ [class_ "font-medium"] "Category: "
         toHtml (evCategory e)
+    div_ [class_ "mt-6"] $
+      a_
+        [ href_ ("/events/" <> T.pack (show (evId e)) <> "/signup")
+        , class_ "inline-block rounded bg-emerald-700 px-4 py-2 text-white hover:bg-emerald-800"
+        ]
+        "Sign Up"
 
 aboutPage :: Maybe User -> Html ()
 aboutPage mUser = layout "About" mUser $ do
@@ -142,14 +177,14 @@ yogaPage mUser evs = layout "Yoga" mUser $ do
   h1_ [class_ "text-3xl font-semibold"] "Yoga"
   p_ [class_ "mt-2 text-stone-600"] "Yoga classes and workshops"
   div_ [class_ "mt-6"] $
-    eventList evs
+    eventsWidget evs
 
 possibilityManagementPage :: Maybe User -> [Event] -> Html ()
 possibilityManagementPage mUser evs = layout "Possibility Management" mUser $ do
   h1_ [class_ "text-3xl font-semibold"] "Possibility Management"
   p_ [class_ "mt-2 text-stone-600"] "Workshops and events on possibility management"
   div_ [class_ "mt-6"] $
-    eventList evs
+    eventsWidget evs
 
 loginPage :: Maybe User -> Html ()
 loginPage mUser = layout "Login" mUser $ do
@@ -234,14 +269,14 @@ myEventsPage mUser evs = layout "My Events" mUser $ do
   h1_ [class_ "text-3xl font-semibold"] "My Events"
   p_ [class_ "mt-2 text-stone-600"] "Events you've signed up for"
   div_ [class_ "mt-6"] $
-    eventList evs
+    eventsWidget evs
 
 passesPage :: Maybe User -> [Event] -> Html ()
 passesPage mUser evs = layout "My Passes" mUser $ do
   h1_ [class_ "text-3xl font-semibold"] "My Passes"
   p_ [class_ "mt-2 text-stone-600"] "Yoga class passes you've purchased"
   div_ [class_ "mt-6"] $
-    eventList evs
+    eventsWidget evs
 
 adminEventList :: Maybe User -> [Event] -> Html ()
 adminEventList mUser evs = layout "Admin - Events" mUser $ do

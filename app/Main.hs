@@ -208,8 +208,23 @@ main = do
       evs <- liftIO $ withDb getEvents
       page (homePage mUser (map toEvent evs))
     get "/events" $ do
+      mUser <- getCurrentUser
       evs <- liftIO $ withDb getEvents
-      page (eventList (map toEvent evs))
+      page (allEventsPage mUser (map toEvent evs))
+    get "/events/:id" $ do
+      mUser <- getCurrentUser
+      eventId <- pathParam "id"
+      case readMaybe eventId of
+        Nothing -> do
+          status status400
+          text "Invalid event ID"
+        Just evtId -> do
+          mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
+          case mEvent of
+            Nothing -> do
+              status status404
+              text "Event not found"
+            Just row -> page (eventDetailPage mUser (toEvent row))
     get "/about" $ do
       mUser <- getCurrentUser
       page (aboutPage mUser)
