@@ -67,6 +67,7 @@
             just
             curl
             skopeo # push the image to Scaleway Container Registry
+            scaleway-cli # scw CLI for Scaleway API
             postgresql # psql client + server for local test database
             nodejs_22 # for Playwright testing
             nixpkgs-fmt

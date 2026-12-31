@@ -24,15 +24,11 @@ jobs:
           extra_nix_config: |
             accept-flake-config = true
 
-      - name: Install tools
-        run: |
-          nix profile install nixpkgs#just nixpkgs#scaleway-cli
-
       - name: Build and push image with PR tag
         env:
           SCW_SECRET_KEY: ${{ secrets.SCALEWAY_SECRET_KEY }}
         run: |
-          just push "${{ secrets.SCALEWAY_NAMESPACE }}" "pr-${{ github.event.pull_request.number }}"
+          nix develop -c bash -c 'just push "${{ secrets.SCALEWAY_NAMESPACE }}" "pr-${{ github.event.pull_request.number }}"'
 
       - name: Create database for PR
         env:
@@ -43,29 +39,32 @@ jobs:
           SCW_DEFAULT_REGION: fr-par
           SCW_DEFAULT_ZONE: fr-par-1
         run: |
-          DB_NAME="pr-${{ github.event.pull_request.number }}-events"
-          just db-create "$DB_NAME" | tee /tmp/db-info.json
-          
-          # Extract database ID and construct connection details
-          DB_ID=$(jq -r '.id' /tmp/db-info.json)
-          DB_HOST="${DB_ID}.pg.sdb.fr-par.scw.cloud"
-          DB_PORT="5432"
-          DB_USER="${{ secrets.PROD_DB_USER }}"
-          DB_PASSWORD="${{ secrets.SCALEWAY_SECRET_KEY }}"
-          ADMIN_EMAIL="admin@example.com"
-          ADMIN_PASSWORD="admin"
-          
-          echo "DB_HOST=$DB_HOST" >> $GITHUB_ENV
-          echo "DB_PORT=$DB_PORT" >> $GITHUB_ENV
-          echo "DB_USER=$DB_USER" >> $GITHUB_ENV
-          echo "DB_PASSWORD=$DB_PASSWORD" >> $GITHUB_ENV
-          echo "DB_NAME=$DB_NAME" >> $GITHUB_ENV
-          echo "ADMIN_EMAIL=$ADMIN_EMAIL" >> $GITHUB_ENV
-          echo "ADMIN_PASSWORD=$ADMIN_PASSWORD" >> $GITHUB_ENV
+          nix develop -c bash -c '
+            set -euo pipefail
+            DB_NAME="pr-${{ github.event.pull_request.number }}-events"
+            just db-create "$DB_NAME" | tee /tmp/db-info.json
+            
+            # Extract database ID and construct connection details
+            DB_ID=$(jq -r ".id" /tmp/db-info.json)
+            DB_HOST="${DB_ID}.pg.sdb.fr-par.scw.cloud"
+            DB_PORT="5432"
+            DB_USER="${{ secrets.PROD_DB_USER }}"
+            DB_PASSWORD="${{ secrets.SCALEWAY_SECRET_KEY }}"
+            ADMIN_EMAIL="admin@example.com"
+            ADMIN_PASSWORD="admin"
+            
+            echo "DB_HOST=$DB_HOST" >> $GITHUB_ENV
+            echo "DB_PORT=$DB_PORT" >> $GITHUB_ENV
+            echo "DB_USER=$DB_USER" >> $GITHUB_ENV
+            echo "DB_PASSWORD=$DB_PASSWORD" >> $GITHUB_ENV
+            echo "DB_NAME=$DB_NAME" >> $GITHUB_ENV
+            echo "ADMIN_EMAIL=$ADMIN_EMAIL" >> $GITHUB_ENV
+            echo "ADMIN_PASSWORD=$ADMIN_PASSWORD" >> $GITHUB_ENV
+          '
 
       - name: Reset database and run migrations
         run: |
-          just db-reset "$DB_HOST" "$DB_PORT" "$DB_USER" "$DB_PASSWORD" "$DB_NAME"
+          nix develop -c bash -c 'just db-reset "$DB_HOST" "$DB_PORT" "$DB_USER" "$DB_PASSWORD" "$DB_NAME"'
 
       - name: Deploy serverless container
         env:
@@ -78,20 +77,23 @@ jobs:
           CONTAINER_NAME: "haskell-events-pr-${{ github.event.pull_request.number }}"
           IMAGE: "rg.fr-par.scw.cloud/${{ secrets.SCALEWAY_NAMESPACE }}/next-culture-now-website:pr-${{ github.event.pull_request.number }}"
         run: |
-          just deploy-container \
-            "${{ secrets.SCALEWAY_NAMESPACE_ID }}" \
-            "$CONTAINER_NAME" \
-            "$IMAGE" \
-            "$DB_HOST" \
-            "$DB_PORT" \
-            "$DB_USER" \
-            "$DB_PASSWORD" \
-            "$DB_NAME" \
-            "$ADMIN_EMAIL" \
-            "$ADMIN_PASSWORD" | tee /tmp/container-info.json
-          
-          CONTAINER_URL=$(jq -r '.public_endpoint // empty' /tmp/container-info.json)
-          echo "CONTAINER_URL=$CONTAINER_URL" >> $GITHUB_ENV
+          nix develop -c bash -c '
+            set -euo pipefail
+            just deploy-container \
+              "${{ secrets.SCALEWAY_NAMESPACE_ID }}" \
+              "$CONTAINER_NAME" \
+              "$IMAGE" \
+              "$DB_HOST" \
+              "$DB_PORT" \
+              "$DB_USER" \
+              "$DB_PASSWORD" \
+              "$DB_NAME" \
+              "$ADMIN_EMAIL" \
+              "$ADMIN_PASSWORD" | tee /tmp/container-info.json
+            
+            CONTAINER_URL=$(jq -r ".public_endpoint // empty" /tmp/container-info.json)
+            echo "CONTAINER_URL=$CONTAINER_URL" >> $GITHUB_ENV
+          '
 
       - name: Comment on PR with testing URL
         env:
