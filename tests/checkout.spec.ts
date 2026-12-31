@@ -39,6 +39,8 @@ test.describe('Guest checkout flow', () => {
     await expect(page.locator('text=Your pass code')).toBeVisible();
     // Pass code should be visible
     await expect(page.locator('text=/PASS-/')).toBeVisible();
+    // Should show 4 classes remaining (5-class pack minus 1 used)
+    await expect(page.locator('text=/4 classes remaining/')).toBeVisible();
   });
 
   test('guest enter invalid pass code shows error', async ({ page }) => {

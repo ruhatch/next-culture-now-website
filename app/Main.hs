@@ -538,8 +538,26 @@ main = do
                   _ <- liftIO $ withDb $ \conn -> createOrder conn Nothing (Just (prId passRow)) evtId
                   clearCookie "checkout_event"
                   clearCookie "checkout_guest"
-                  setHeader "HX-Redirect" "/events"
+                  -- Redirect to confirmation page showing pass details
+                  setHeader "HX-Redirect" (TL.fromStrict ("/checkout/confirmation/" <> T.pack (show evtId) <> "/" <> T.pack (show (prId passRow))))
                   html ""
+
+    get "/checkout/confirmation/:eventId/:passId" $ do
+      mUser <- getCurrentUser
+      eventId <- pathParam "eventId"
+      passId <- pathParam "passId"
+      case (readMaybe eventId :: Maybe Int, readMaybe passId :: Maybe Int) of
+        (Just evtId, Just pId) -> do
+          mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
+          mPass <- liftIO $ withDb $ \conn -> do
+            rows <- PG.query conn "SELECT id, user_id, pass_code, pass_type, total_classes, remaining_classes, created_at::text FROM passes WHERE id = ?" (Only pId) :: IO [PassRow]
+            return $ case rows of
+              [] -> Nothing
+              (r : _) -> Just r
+          case (mEvent, mPass) of
+            (Just erow, Just prow) -> page (checkoutConfirmationPage mUser (toEvent erow) (Just (toPass prow)))
+            _ -> redirect "/events"
+        _ -> redirect "/events"
 
     get "/checkout/guest/buy-pass/:eventId" $ do
       eventId <- pathParam "eventId"
@@ -596,6 +614,8 @@ main = do
               code <- liftIO generatePassCode
               passId <- liftIO $ withDb $ \conn -> createPass conn Nothing (Just code) passType classes classes
               _ <- liftIO $ withDb $ \conn -> createOrder conn Nothing (Just passId) evtId
+              -- Use one class from the new pass for this event booking
+              liftIO $ withDb $ \conn -> usePass conn passId
               mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
               case mEvent of
                 Nothing -> redirect "/events"
@@ -613,6 +633,8 @@ main = do
             else do
               passId <- liftIO $ withDb $ \conn -> createPass conn (fmap usrId mUser) Nothing passType classes classes
               _ <- liftIO $ withDb $ \conn -> createOrder conn (fmap usrId mUser) (Just passId) evtId
+              -- Use one class from the new pass for this event booking
+              liftIO $ withDb $ \conn -> usePass conn passId
               mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
               case mEvent of
                 Nothing -> redirect "/events"
