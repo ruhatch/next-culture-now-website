@@ -17,7 +17,19 @@ executable haskell-events
   import:         shared
   main-is:        Main.hs
   hs-source-dirs: app, src
-  other-modules:  Database, Views
+  other-modules:
+    Database
+    Routes
+    Types.Event
+    Types.User
+    Types.Pass
+    Auth.Password
+    Auth.Session
+    Views.Layout
+    Views.Event
+    Views.Auth
+    Views.Checkout
+    Views.Admin
   build-depends:
     , base              >=4.18 && <5
     , bytestring
@@ -34,11 +46,9 @@ executable haskell-events
 executable haskell-events-migrate
   import:         shared
   main-is:        Migrate.hs
-  hs-source-dirs: app, src
-  other-modules:  Database
+  hs-source-dirs: app
   build-depends:
     , base              >=4.18 && <5
-    , bytestring
     , directory
     , filepath
     , postgresql-simple

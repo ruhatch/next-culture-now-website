@@ -1,12 +1,5 @@
 module Database
-  ( UserRow (..)
-  , EventRow (..)
-  , SessionRow (..)
-  , PassRow (..)
-  , OrderRow (..)
-  , Role (..)
-  , PassType (..)
-  , withDb
+  ( withDb
   , getEvents
   , getEventsByCategory
   , getEventById
@@ -15,7 +8,6 @@ module Database
   , getUserByEmail
   , getUserById
   , markUserVerified
-  , isUserVerified
   , createSession
   , getSession
   , deleteSession
@@ -27,65 +19,20 @@ module Database
   , getUserOrders
   , createEmailVerification
   , getVerificationByToken
+  , SessionRow (..)
+  , OrderRow (..)
   ) where
 
 import Control.Exception (bracket)
 import Data.Text (Text)
 import Database.PostgreSQL.Simple
-import Database.PostgreSQL.Simple.FromRow (FromRow (..), field, RowParser)
-import Database.PostgreSQL.Simple.ToField (ToField (..))
+import Database.PostgreSQL.Simple.FromRow (FromRow (..), field)
 import System.Environment (lookupEnv)
 import Text.Read (readMaybe)
 
-data Role = Admin | Attendee
-  deriving (Eq, Show, Read)
-
-instance ToField Role where
-  toField Admin    = toField ("admin" :: Text)
-  toField Attendee = toField ("attendee" :: Text)
-
-data PassType = Pass5 | Pass10
-  deriving (Eq, Show, Read)
-
-instance ToField PassType where
-  toField Pass5  = toField ("5-class" :: Text)
-  toField Pass10 = toField ("10-class" :: Text)
-
-data UserRow = UserRow
-  { urId           :: Int
-  , urEmail        :: Text
-  , urPasswordHash :: Text
-  , urRole         :: Role
-  , urVerified     :: Bool
-  }
-
-instance FromRow UserRow where
-  fromRow = do
-    id'    <- field
-    email  <- field
-    pwHash <- field
-    roleStr <- field :: RowParser Text
-    verified <- field
-    let role = case roleStr of
-          "admin"    -> Admin
-          _          -> Attendee
-    return (UserRow id' email pwHash role verified)
-
-data EventRow = EventRow
-  { erId       :: Int
-  , erTitle    :: Text
-  , erDate     :: Text
-  , erPlace    :: Text
-  , erCategory :: Text
-  }
-
-instance FromRow EventRow where
-  fromRow = EventRow
-    <$> field
-    <*> field
-    <*> field
-    <*> field
-    <*> field
+import Types.Event (EventRow)
+import Types.User (UserRow, Role (..))
+import Types.Pass (PassRow, PassType)
 
 data SessionRow = SessionRow
   { srToken   :: Text
@@ -99,35 +46,11 @@ instance FromRow SessionRow where
     <*> field
     <*> field
 
-data PassRow = PassRow
-  { prId              :: Int
-  , prUserId          :: Maybe Int
-  , prPassCode        :: Maybe Text
-  , prPassType        :: PassType
-  , prTotalClasses    :: Int
-  , prRemainingClasses :: Int
-  , prCreatedAt       :: Text
-  }
-
-instance FromRow PassRow where
-  fromRow = do
-    id'          <- field
-    mUserId      <- field
-    mCode        <- field
-    passTypeStr  <- field :: RowParser Text
-    total        <- field
-    remaining    <- field
-    created      <- field
-    let passType = case passTypeStr of
-          "10-class" -> Pass10
-          _          -> Pass5
-    return (PassRow id' mUserId mCode passType total remaining created)
-
 data OrderRow = OrderRow
-  { orId      :: Int
-  , orUserId  :: Maybe Int
-  , orPassId  :: Maybe Int
-  , orEventId :: Int
+  { orId        :: Int
+  , orUserId    :: Maybe Int
+  , orPassId    :: Maybe Int
+  , orEventId   :: Int
   , orCreatedAt :: Text
   }
 
@@ -139,14 +62,13 @@ instance FromRow OrderRow where
     <*> field
     <*> field
 
--- Read database connection settings from environment variables,
--- with sensible defaults for local development.
+-- Read database connection settings from environment variables.
 connectInfoFromEnv :: IO ConnectInfo
 connectInfoFromEnv = do
   host     <- maybe "localhost" id <$> lookupEnv "DB_HOST"
   port     <- maybe 5432 id . (>>= readMaybe) <$> lookupEnv "DB_PORT"
   user     <- maybe "postgres" id <$> lookupEnv "DB_USER"
-  password <- maybe "postgres" id <$> lookupEnv "DB_PASSWORD"
+  password <- maybe "" id <$> lookupEnv "DB_PASSWORD"
   database <- maybe "events" id <$> lookupEnv "DB_NAME"
   return defaultConnectInfo
     { connectHost     = host
@@ -208,11 +130,6 @@ markUserVerified :: Connection -> Int -> IO ()
 markUserVerified conn userId = do
   _ <- execute conn "UPDATE users SET verified = TRUE WHERE id = ?" (Only userId)
   return ()
-
-isUserVerified :: Connection -> Int -> IO Bool
-isUserVerified conn userId = do
-  [Only verified] <- query conn "SELECT verified FROM users WHERE id = ?" (Only userId)
-  return verified
 
 createSession :: Connection -> Text -> Int -> Text -> IO ()
 createSession conn token userId expiresAt = do
@@ -285,5 +202,5 @@ getVerificationByToken :: Connection -> Text -> IO (Maybe (Int, Int))
 getVerificationByToken conn token = do
   rows <- query conn "SELECT id, user_id FROM email_verifications WHERE token = ?" (Only token)
   return $ case rows of
-    []           -> Nothing
+    []               -> Nothing
     ((vid, uid) : _) -> Just (vid, uid)
