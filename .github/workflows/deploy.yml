@@ -31,6 +31,15 @@ jobs:
         run: |
           just push "${{ secrets.SCALEWAY_NAMESPACE }}" latest
 
+      - name: Run database migrations (production — pending only)
+        run: |
+          just migrate \
+            "${{ secrets.PROD_DB_HOST }}" \
+            "${{ secrets.PROD_DB_PORT }}" \
+            "${{ secrets.PROD_DB_USER }}" \
+            "${{ secrets.PROD_DB_PASSWORD }}" \
+            "${{ secrets.PROD_DB_NAME }}"
+
       - name: Deploy production container
         env:
           SCW_ACCESS_KEY: ${{ secrets.SCALEWAY_ACCESS_KEY }}
