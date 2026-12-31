@@ -198,6 +198,18 @@ initDb conn = do
     \  created_at TIMESTAMP DEFAULT NOW())"
   -- Passes table: pass bundles (5-class, 10-class packs)
   -- user_id is NULL for guest passes (identified by pass_code)
+  -- First, check if the old schema exists (has event_id column) and drop it
+  oldSchema <- do
+    rows <- query_ conn
+      "SELECT column_name FROM information_schema.columns\
+      \ WHERE table_name = 'passes' AND column_name = 'event_id'" :: IO [Only Text]
+    return (not (null rows) :: Bool)
+  if oldSchema
+    then do
+      putStrLn "Detected old passes table schema, dropping and recreating..."
+      _ <- execute_ conn "DROP TABLE passes CASCADE"
+      return ()
+    else return ()
   _ <- execute_ conn
     "CREATE TABLE IF NOT EXISTS passes (\
     \  id SERIAL PRIMARY KEY,\
@@ -207,8 +219,11 @@ initDb conn = do
     \  total_classes INT NOT NULL,\
     \  remaining_classes INT NOT NULL,\
     \  created_at TIMESTAMP DEFAULT NOW())"
-  -- Drop old passes table if it has the old schema (event_id column)
-  _ <- execute_ conn "DROP TABLE IF EXISTS passes_old"
+  -- Ensure new columns exist (for tables created with partial schema)
+  _ <- execute_ conn "ALTER TABLE passes ADD COLUMN IF NOT EXISTS pass_code TEXT UNIQUE"
+  _ <- execute_ conn "ALTER TABLE passes ADD COLUMN IF NOT EXISTS pass_type TEXT NOT NULL DEFAULT '5-class'"
+  _ <- execute_ conn "ALTER TABLE passes ADD COLUMN IF NOT EXISTS total_classes INT NOT NULL DEFAULT 5"
+  _ <- execute_ conn "ALTER TABLE passes ADD COLUMN IF NOT EXISTS remaining_classes INT NOT NULL DEFAULT 5"
   -- Orders table: individual event bookings against a pass (or single event)
   _ <- execute_ conn
     "CREATE TABLE IF NOT EXISTS orders (\
