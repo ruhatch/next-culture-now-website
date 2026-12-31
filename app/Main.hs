@@ -539,7 +539,8 @@ main = do
                   _ <- liftIO $ withDb $ \conn -> createOrder conn Nothing (Just (prId passRow)) evtId
                   clearCookie "checkout_event"
                   clearCookie "checkout_guest"
-                  redirect "/events"
+                  setHeader "HX-Redirect" "/events"
+                  html ""
 
     get "/checkout/guest/buy-pass/:eventId" $ do
       eventId <- pathParam "eventId"
