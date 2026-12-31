@@ -53,9 +53,10 @@ done
 # Create test database
 createdb -h /tmp -p $TEST_DB_PORT -U postgres "$TEST_DB_NAME" 2>/dev/null || true
 
-# Run migrations
+# Run migrations using the Haskell migration executable
 echo "=== Running migrations ==="
-./scripts/migrate.sh /tmp $TEST_DB_PORT postgres "" "$TEST_DB_NAME"
+export DB_HOST=/tmp DB_PORT=$TEST_DB_PORT DB_USER=postgres DB_PASSWORD="" DB_NAME=$TEST_DB_NAME
+cabal run haskell-events-migrate
 
 echo "=== Building app ==="
 # Compile Tailwind first

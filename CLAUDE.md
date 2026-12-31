@@ -13,10 +13,11 @@ This project uses SQL migration files for database schema changes. **Never run s
 
 ### Migration runner
 
-- Script: `scripts/migrate.sh` — applies pending migrations, tracks in `schema_migrations` table
+- Haskell executable: `haskell-events-migrate` (source: `app/Migrate.hs`)
 - Just recipes:
   - `just migrate` — apply pending migrations to the database
-  - `just db-reset` — drop, recreate, and run ALL migrations from scratch (for PR deployments)
+  - `just db-reset` — drop all tables and run ALL migrations from scratch (for PR deployments)
+- Supports `--reset` flag to drop all tables before migrating
 
 ### Rules for database changes
 

@@ -30,3 +30,16 @@ executable haskell-events
     , text
     , time
   -- Non-threaded RTS on purpose: lean for a ~1 vCPU serverless container.
+
+executable haskell-events-migrate
+  import:         shared
+  main-is:        Migrate.hs
+  hs-source-dirs: app, src
+  other-modules:  Database
+  build-depends:
+    , base              >=4.18 && <5
+    , bytestring
+    , directory
+    , filepath
+    , postgresql-simple
+    , text
