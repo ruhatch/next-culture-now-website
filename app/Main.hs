@@ -16,7 +16,7 @@ import Data.Word (Word8)
 import Database
 import Database.PostgreSQL.Simple (Only(..))
 import Database.PostgreSQL.Simple qualified as PG
-import Lucid (Html, renderText)
+import Lucid (Html, renderText, div_, span_, class_)
 import Network.HTTP.Types (status400, status401, status404)
 import System.Environment (lookupEnv)
 import System.IO (withBinaryFile, IOMode(..))
@@ -233,7 +233,7 @@ main = do
       case mUserRow of
         Nothing -> do
           status status401
-          text "Invalid credentials"
+          html $ renderText $ div_ [class_ "text-red-800"] "Invalid email or password"
         Just userRow -> do
           valid <- liftIO $ vp password (urPasswordHash userRow)
           if valid
@@ -245,7 +245,7 @@ main = do
               redirect "/"
             else do
               status status401
-              text "Invalid credentials"
+              html $ renderText $ div_ [class_ "text-red-800"] "Invalid email or password"
     post "/register" $ do
       email <- formParam "email"
       password <- formParam "password"
@@ -253,7 +253,7 @@ main = do
       case mExisting of
         Just _ -> do
           status status400
-          text "Email already registered"
+          html $ renderText $ div_ [class_ "text-red-800"] "Email already registered"
         Nothing -> do
           hash <- liftIO $ hp password
           userId <- liftIO $ withDb $ \conn -> createUser conn email hash Attendee
@@ -387,7 +387,11 @@ main = do
                   place <- formParam "place"
                   category <- formParam "category"
                   liftIO $ withDb $ \conn -> updateEvent conn evtId title date place category
-                  redirect "/admin"
+                  html $ renderText $ div_
+                    [ class_ "flex items-center gap-2"
+                    ] $ do
+                    span_ [class_ "text-emerald-600 font-bold"] "✓"
+                    span_ [] "Event updated successfully!"
     -- Static assets
     get "/assets/htmx.js" $ asset "text/javascript; charset=utf-8" htmxJs
     get "/assets/hyperscript.js" $ asset "text/javascript; charset=utf-8" hyperscriptJs

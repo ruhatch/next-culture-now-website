@@ -12,6 +12,9 @@ module Views
   , passesPage
   , adminEventList
   , adminEditEvent
+  , spinner
+  , errorDiv
+  , successToast
   ) where
 
 import Data.Text (Text)
@@ -35,12 +38,37 @@ data Event = Event
   }
 
 -- htmx / hyperscript attributes written directly, so no extra dependency.
-hxGet_, hxPost_, hxTrigger_, hxSwap_, hs_ :: Text -> Attributes
-hxGet_     = makeAttributes "hx-get"
-hxPost_    = makeAttributes "hx-post"
-hxTrigger_ = makeAttributes "hx-trigger"
-hxSwap_    = makeAttributes "hx-swap"
-hs_        = makeAttributes "_"
+hxGet_, hxPost_, hxTrigger_, hxSwap_, hs_, hxDisabledElt_, hxTarget_, hxVals_ :: Text -> Attributes
+hxGet_        = makeAttributes "hx-get"
+hxPost_       = makeAttributes "hx-post"
+hxTrigger_    = makeAttributes "hx-trigger"
+hxSwap_       = makeAttributes "hx-swap"
+hs_           = makeAttributes "_"
+hxDisabledElt_ = makeAttributes "hx-disabled-elt"
+hxTarget_     = makeAttributes "hx-target"
+hxVals_       = makeAttributes "hx-vals"
+
+-- Reusable spinner element (hidden by default, shown via htmx classes)
+spinner :: Html ()
+spinner = div_
+  [ class_ "htmx-indicator inline-block animate-spin rounded-full h-4 w-4 border-2 border-white border-t-transparent"
+  , id_ "spinner"
+  ] ""
+
+-- Error message container (hidden by default)
+errorDiv :: Html ()
+errorDiv = div_
+  [ id_ "error-message"
+  , class_ "hidden mt-4 p-3 rounded bg-red-100 text-red-800 text-sm"
+  ] ""
+
+-- Success toast container for growl-style notifications
+successToast :: Html ()
+successToast = div_
+  [ id_ "success-toast"
+  , class_ "hidden fixed top-4 right-4 z-50 p-4 rounded-lg bg-emerald-100 text-emerald-800 shadow-lg max-w-sm"
+  , hs_ "on load wait 3s then add .hidden to me"
+  ] ""
 
 navBar :: Maybe User -> Html ()
 navBar mUser = nav_ [class_ "border-b border-stone-200 mb-6"] $
@@ -126,7 +154,14 @@ possibilityManagementPage mUser evs = layout "Possibility Management" mUser $ do
 loginPage :: Maybe User -> Html ()
 loginPage mUser = layout "Login" mUser $ do
   h1_ [class_ "text-3xl font-semibold"] "Login"
-  form_ [class_ "mt-6 space-y-4", hxPost_ "/login", hxSwap_ "none"] $ do
+  errorDiv
+  form_
+    [ class_ "mt-6 space-y-4"
+    , hxPost_ "/login"
+    , hxTarget_ "#error-message"
+    , hxSwap_ "innerHTML"
+    , hxDisabledElt_ "find input, button"
+    ] $ do
     div_ $ do
       label_ [for_ "email", class_ "block text-sm font-medium"] "Email"
       input_
@@ -148,16 +183,24 @@ loginPage mUser = layout "Login" mUser $ do
     div_ $ do
       button_
         [ type_ "submit"
-        , class_ "rounded bg-emerald-700 px-4 py-2 text-white hover:bg-emerald-800"
-        ]
-        "Login"
+        , class_ "rounded bg-emerald-700 px-4 py-2 text-white hover:bg-emerald-800 flex items-center gap-2"
+        ] $ do
+        spinner
+        span_ [] "Login"
   p_ [class_ "mt-4 text-sm text-stone-600"] $
     "No account? " >> a_ [href_ "/register", class_ "text-emerald-700 hover:underline"] "Register"
 
 registerPage :: Maybe User -> Html ()
 registerPage mUser = layout "Register" mUser $ do
   h1_ [class_ "text-3xl font-semibold"] "Register"
-  form_ [class_ "mt-6 space-y-4", hxPost_ "/register", hxSwap_ "none"] $ do
+  errorDiv
+  form_
+    [ class_ "mt-6 space-y-4"
+    , hxPost_ "/register"
+    , hxTarget_ "#error-message"
+    , hxSwap_ "innerHTML"
+    , hxDisabledElt_ "find input, button"
+    ] $ do
     div_ $ do
       label_ [for_ "email", class_ "block text-sm font-medium"] "Email"
       input_
@@ -179,9 +222,10 @@ registerPage mUser = layout "Register" mUser $ do
     div_ $ do
       button_
         [ type_ "submit"
-        , class_ "rounded bg-emerald-700 px-4 py-2 text-white hover:bg-emerald-800"
-        ]
-        "Register"
+        , class_ "rounded bg-emerald-700 px-4 py-2 text-white hover:bg-emerald-800 flex items-center gap-2"
+        ] $ do
+        spinner
+        span_ [] "Register"
   p_ [class_ "mt-4 text-sm text-stone-600"] $
     "Already have an account? " >> a_ [href_ "/login", class_ "text-emerald-700 hover:underline"] "Login"
 
@@ -201,6 +245,7 @@ passesPage mUser evs = layout "My Passes" mUser $ do
 
 adminEventList :: Maybe User -> [Event] -> Html ()
 adminEventList mUser evs = layout "Admin - Events" mUser $ do
+  successToast
   h1_ [class_ "text-3xl font-semibold"] "Admin: Events"
   p_ [class_ "mt-2 text-stone-600"] "List and update event details"
   ul_ [class_ "mt-6 divide-y divide-stone-200"] $
@@ -221,11 +266,15 @@ adminEventList mUser evs = layout "Admin - Events" mUser $ do
 
 adminEditEvent :: Maybe User -> Event -> Html ()
 adminEditEvent mUser e = layout "Admin - Edit Event" mUser $ do
+  successToast
+  errorDiv
   h1_ [class_ "text-3xl font-semibold"] "Edit Event"
   form_
     [ class_ "mt-6 space-y-4"
     , hxPost_ ("/admin/events/" <> T.pack (show (evId e)))
-    , hxSwap_ "none"
+    , hxTarget_ "#success-toast"
+    , hxSwap_ "innerHTML"
+    , hxDisabledElt_ "find input, button"
     ] $ do
     div_ $ do
       label_ [for_ "title", class_ "block text-sm font-medium"] "Title"
@@ -266,6 +315,7 @@ adminEditEvent mUser e = layout "Admin - Edit Event" mUser $ do
     div_ $ do
       button_
         [ type_ "submit"
-        , class_ "rounded bg-emerald-700 px-4 py-2 text-white hover:bg-emerald-800"
-        ]
-        "Save Changes"
+        , class_ "rounded bg-emerald-700 px-4 py-2 text-white hover:bg-emerald-800 flex items-center gap-2"
+        ] $ do
+        spinner
+        span_ [] "Save Changes"
