@@ -16,11 +16,10 @@ import Data.Word (Word8)
 import Database
 import Database.PostgreSQL.Simple (Only(..))
 import Database.PostgreSQL.Simple qualified as PG
-import Lucid (Html, renderText, div_, span_, class_)
-import Network.HTTP.Types (status400, status401, status404)
+import Lucid (Html, renderText, div_, span_, a_, class_, href_, toHtml)
+import Network.HTTP.Types (status400, status401, status403, status404)
 import System.Environment (lookupEnv)
 import System.IO (withBinaryFile, IOMode(..))
-import System.IO qualified as IO
 import Text.Read (readMaybe)
 import Views
 import Web.Scotty
@@ -59,6 +58,15 @@ toUser row = User
       Attendee -> Attendee
   }
 
+toPass :: PassRow -> Pass
+toPass row = Pass
+  { psId               = prId row
+  , psPassType         = prPassType row
+  , psTotalClasses     = prTotalClasses row
+  , psRemainingClasses = prRemainingClasses row
+  , psPassCode         = prPassCode row
+  }
+
 -- Generate random bytes from /dev/urandom.
 getRandomBytes :: Int -> IO ByteString
 getRandomBytes n = withBinaryFile "/dev/urandom" ReadMode $ \h ->
@@ -69,6 +77,12 @@ generateToken :: IO Text
 generateToken = do
   bytes <- getRandomBytes 32
   return $ decodeUtf8 bytes
+
+-- Generate a short pass code for guest passes.
+generatePassCode :: IO Text
+generatePassCode = do
+  bytes <- getRandomBytes 8
+  return $ "PASS-" <> toHexText bytes
 
 -- Hex encode a ByteString to a Text (lowercase)
 toHexText :: ByteString -> Text
@@ -103,7 +117,6 @@ fromHexText t = do
       | otherwise = 0
 
 -- Hash a password with a random salt using SHA-256.
--- Format: saltHex$hashHex
 hp :: Text -> IO Text
 hp password = do
   salt <- getRandomBytes 16
@@ -139,13 +152,36 @@ getCurrentUser = do
       case sessionCookie of
         [] -> return Nothing
         (c : _) -> do
-          let token = T.drop 8 c  -- drop "session="
+          let token = T.drop 8 c
           mSession <- liftIO $ withDb $ \conn -> getSession conn token
           case mSession of
             Nothing -> return Nothing
             Just session -> do
               mUser <- liftIO $ withDb $ \conn -> getUserById conn (srUserId session)
               return $ fmap toUser mUser
+
+-- Get a cookie value by name.
+getCookie :: Text -> ActionM (Maybe Text)
+getCookie name = do
+  mCookie <- header "cookie"
+  case mCookie of
+    Nothing -> return Nothing
+    Just cookieHeader -> do
+      let cookies = T.splitOn "; " (T.pack (TL.unpack cookieHeader))
+          prefix = name <> "="
+          matching = filter (prefix `T.isPrefixOf`) cookies
+      case matching of
+        [] -> return Nothing
+        (c : _) -> return $ Just (T.drop (T.length prefix) c)
+
+setCookie :: Text -> Text -> ActionM ()
+setCookie name value = do
+  setHeader "Set-Cookie"
+    (TL.fromStrict (name <> "=" <> value <> "; Path=/; Max-Age=3600; SameSite=Lax"))
+
+clearCookie :: Text -> ActionM ()
+clearCookie name = do
+  setHeader "Set-Cookie" (TL.fromStrict (name <> "=; Path=/; Max-Age=0"))
 
 setSessionCookie :: Text -> ActionM ()
 setSessionCookie token = do
@@ -163,15 +199,39 @@ computeExpiry = do
   let expiry = addUTCTime (secondsToNominalDiffTime 86400) now
   return $ T.pack $ formatTime defaultTimeLocale "%Y-%m-%d %H:%M:%S" expiry
 
+-- Get the event being checked out from the cookie.
+getCheckoutEvent :: ActionM (Maybe Int)
+getCheckoutEvent = do
+  mCookie <- getCookie "checkout_event"
+  case mCookie of
+    Nothing -> return Nothing
+    Just c -> return $ readMaybe (T.unpack c)
+
+-- Pass type helpers
+passTypeFromText :: Text -> PassType
+passTypeFromText "5"  = Pass5
+passTypeFromText "10" = Pass10
+passTypeFromText _    = Pass5
+
+passTypeClasses :: PassType -> Int
+passTypeClasses Pass5  = 5
+passTypeClasses Pass10 = 10
+
+passTypePrice :: PassType -> Text
+passTypePrice Pass5  = "£50"
+passTypePrice Pass10 = "£90"
+
+passTypeName :: PassType -> Text
+passTypeName Pass5  = "5-Class Pack"
+passTypeName Pass10 = "10-Class Pack"
+
 main :: IO ()
 main = do
-  -- Scaleway Serverless Containers pass the listening port via PORT.
   port <- maybe 8080 id . (>>= readMaybe) <$> lookupEnv "PORT"
   putStrLn ("listening on port " <> show port)
-  -- Initialize the database and seed with sample data if empty.
   withDb $ \conn -> do
     initDb conn
-    -- Seed admin user if ADMIN_EMAIL and ADMIN_PASSWORD are set
+    -- Seed admin user (auto-verified)
     adminEmail <- lookupEnv "ADMIN_EMAIL"
     adminPassword <- lookupEnv "ADMIN_PASSWORD"
     case (adminEmail, adminPassword) of
@@ -183,7 +243,7 @@ main = do
           then do
             hash <- hp passwordText
             _ <- PG.execute conn
-              "INSERT INTO users (email, password_hash, role) VALUES (?, ?, ?)"
+              "INSERT INTO users (email, password_hash, role, verified) VALUES (?, ?, ?, TRUE)"
               (emailText, hash, Admin)
             putStrLn "Seeded admin user"
           else return ()
@@ -202,7 +262,7 @@ main = do
         mapM_ (\(t, d, p, c) -> PG.execute conn "INSERT INTO events (title, date, place, category) VALUES (?, ?, ?, ?)" (t, d, p, c)) seedEvents
       else return ()
   scotty port $ do
-    -- Public routes
+    -- ========== Public routes ==========
     get "/" $ do
       mUser <- getCurrentUser
       evs <- liftIO $ withDb getEvents
@@ -214,16 +274,12 @@ main = do
     get "/events/:id" $ do
       mUser <- getCurrentUser
       eventId <- pathParam "id"
-      case readMaybe eventId of
-        Nothing -> do
-          status status400
-          text "Invalid event ID"
+      case readMaybe eventId :: Maybe Int of
+        Nothing -> status status400 >> text "Invalid event ID"
         Just evtId -> do
           mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
           case mEvent of
-            Nothing -> do
-              status status404
-              text "Event not found"
+            Nothing -> status status404 >> text "Event not found"
             Just row -> page (eventDetailPage mUser (toEvent row))
     get "/about" $ do
       mUser <- getCurrentUser
@@ -237,7 +293,8 @@ main = do
       evs <- liftIO $ withDb $ \conn -> getEventsByCategory conn "possibility-management"
       page (possibilityManagementPage mUser (map toEvent evs))
     get "/healthz" $ text "ok"
-    -- Auth routes
+
+    -- ========== Auth routes ==========
     get "/login" $ do
       mUser <- getCurrentUser
       page (loginPage mUser)
@@ -251,16 +308,30 @@ main = do
           html $ renderText $ div_ [class_ "text-red-800"] "Invalid email or password"
         Just userRow -> do
           valid <- liftIO $ vp password (urPasswordHash userRow)
-          if valid
+          if not valid
             then do
-              token <- liftIO generateToken
-              expiresAt <- liftIO computeExpiry
-              liftIO $ withDb $ \conn -> createSession conn token (urId userRow) expiresAt
-              setSessionCookie token
-              redirect "/"
-            else do
               status status401
               html $ renderText $ div_ [class_ "text-red-800"] "Invalid email or password"
+            else if not (urVerified userRow)
+              then do
+                -- Resend verification
+                vToken <- liftIO generateToken
+                liftIO $ withDb $ \conn -> createEmailVerification conn (urId userRow) vToken
+                let verifyUrl = "/verify/" <> vToken
+                status status403
+                html $ renderText $ div_ [class_ "text-amber-800"] $
+                  "Please verify your email first. " <>
+                  span_ [class_ "underline"] "Click here to resend verification: " <>
+                  a_ [href_ verifyUrl, class_ "underline font-mono text-xs"] (toHtml verifyUrl)
+              else do
+                token <- liftIO generateToken
+                expiresAt <- liftIO computeExpiry
+                liftIO $ withDb $ \conn -> createSession conn token (urId userRow) expiresAt
+                setSessionCookie token
+                redirect "/"
+    get "/register" $ do
+      mUser <- getCurrentUser
+      page (registerPage mUser)
     post "/register" $ do
       email <- formParam "email"
       password <- formParam "password"
@@ -272,11 +343,20 @@ main = do
         Nothing -> do
           hash <- liftIO $ hp password
           userId <- liftIO $ withDb $ \conn -> createUser conn email hash Attendee
-          token <- liftIO generateToken
-          expiresAt <- liftIO computeExpiry
-          liftIO $ withDb $ \conn -> createSession conn token userId expiresAt
-          setSessionCookie token
-          redirect "/"
+          vToken <- liftIO generateToken
+          liftIO $ withDb $ \conn -> createEmailVerification conn userId vToken
+          let verifyUrl = "/verify/" <> vToken
+          page (registerSuccessPage verifyUrl)
+    get "/verify/:token" $ do
+      vToken <- pathParam "token"
+      result <- liftIO $ withDb $ \conn -> do
+        mVerif <- getVerificationByToken conn (T.pack vToken)
+        case mVerif of
+          Nothing -> return False
+          Just (_, userId) -> do
+            markUserVerified conn userId
+            return True
+      page (verifyEmailPage result)
     post "/logout" $ do
       mCookie <- header "cookie"
       case mCookie of
@@ -291,123 +371,335 @@ main = do
               liftIO $ withDb $ \conn -> deleteSession conn token
               clearSessionCookie
               redirect "/"
-    -- Authenticated routes
+
+    -- ========== Checkout: start ==========
+    post "/events/:id/start-checkout" $ do
+      eventId <- pathParam "id"
+      case readMaybe eventId :: Maybe Int of
+        Nothing -> status status400 >> text "Invalid event ID"
+        Just evtId -> do
+          setCookie "checkout_event" (T.pack (show evtId))
+          redirect "/checkout"
+
+    get "/checkout" $ do
+      mUser <- getCurrentUser
+      mEventId <- getCheckoutEvent
+      case mEventId of
+        Nothing -> redirect "/events"
+        Just evtId -> do
+          mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
+          case mEvent of
+            Nothing -> redirect "/events"
+            Just row -> do
+              let event = toEvent row
+              case mUser of
+                Nothing -> page (checkoutGuestPage event)
+                Just user -> do
+                  userPasses <- liftIO $ withDb $ \conn -> getUserPasses conn (usrId user)
+                  page (checkoutChoicePage (Just user) event (map toPass userPasses))
+
+    -- ========== Checkout: logged-in user flows ==========
+    get "/checkout/single/:eventId" $ do
+      mUser <- getCurrentUser
+      case mUser of
+        Nothing -> redirect "/login"
+        Just user -> do
+          eventId <- pathParam "eventId"
+          case readMaybe eventId :: Maybe Int of
+            Nothing -> redirect "/events"
+            Just evtId -> do
+              mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
+              case mEvent of
+                Nothing -> redirect "/events"
+                Just row -> do
+                  setCookie "checkout_action" "single"
+                  setCookie "checkout_event" (T.pack (show evtId))
+                  page (checkoutPaymentPage (Just user) (toEvent row) "Single event booking")
+
+    get "/checkout/use-pass/:eventId" $ do
+      mUser <- getCurrentUser
+      case mUser of
+        Nothing -> redirect "/login"
+        Just user -> do
+          eventId <- pathParam "eventId"
+          case readMaybe eventId :: Maybe Int of
+            Nothing -> redirect "/events"
+            Just evtId -> do
+              mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
+              case mEvent of
+                Nothing -> redirect "/events"
+                Just row -> do
+                  userPasses <- liftIO $ withDb $ \conn -> getUserPasses conn (usrId user)
+                  page (checkoutUsePassPage (Just user) (toEvent row) (map toPass userPasses))
+
+    post "/checkout/use-pass/:eventId/confirm" $ do
+      mUser <- getCurrentUser
+      case mUser of
+        Nothing -> redirect "/login"
+        Just user -> do
+          eventId <- pathParam "eventId"
+          passIdStr <- formParam "pass_id"
+          case (readMaybe eventId :: Maybe Int, readMaybe passIdStr :: Maybe Int) of
+            (Just evtId, Just passId) -> do
+              -- Use the pass (decrement remaining)
+              liftIO $ withDb $ \conn -> usePass conn passId
+              -- Create order
+              _ <- liftIO $ withDb $ \conn -> createOrder conn (Just (usrId user)) (Just passId) evtId
+              mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
+              case mEvent of
+                Nothing -> redirect "/events"
+                Just row -> do
+                  -- Get updated pass info
+                  userPasses <- liftIO $ withDb $ \conn -> getUserPasses conn (usrId user)
+                  let mPass = case filter ((== passId) . prId) userPasses of
+                        [] -> Nothing
+                        (p : _) -> Just (toPass p)
+                  clearCookie "checkout_event"
+                  page (checkoutConfirmationPage (Just user) (toEvent row) mPass)
+            _ -> redirect "/events"
+
+    get "/checkout/buy-pass/:eventId" $ do
+      mUser <- getCurrentUser
+      case mUser of
+        Nothing -> redirect "/login"
+        Just user -> do
+          eventId <- pathParam "eventId"
+          case readMaybe eventId :: Maybe Int of
+            Nothing -> redirect "/events"
+            Just evtId -> do
+              mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
+              case mEvent of
+                Nothing -> redirect "/events"
+                Just row -> page (checkoutBuyPassPage (Just user) (toEvent row))
+
+    get "/checkout/buy-pass/:eventId/:ptype" $ do
+      mUser <- getCurrentUser
+      case mUser of
+        Nothing -> redirect "/login"
+        Just user -> do
+          eventId <- pathParam "eventId"
+          ptype <- pathParam "ptype"
+          case readMaybe eventId :: Maybe Int of
+            Nothing -> redirect "/events"
+            Just evtId -> do
+              mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
+              case mEvent of
+                Nothing -> redirect "/events"
+                Just row -> do
+                  let passType = passTypeFromText (T.pack ptype)
+                  setCookie "checkout_action" "buy_pass"
+                  setCookie "checkout_event" (T.pack (show evtId))
+                  setCookie "checkout_pass_type" (T.pack ptype)
+                  page (checkoutPaymentPage (Just user) (toEvent row) (passTypeName passType <> " - " <> passTypePrice passType))
+
+    -- ========== Checkout: guest flows ==========
+    get "/checkout/guest/single/:eventId" $ do
+      eventId <- pathParam "eventId"
+      case readMaybe eventId :: Maybe Int of
+        Nothing -> redirect "/events"
+        Just evtId -> do
+          mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
+          case mEvent of
+            Nothing -> redirect "/events"
+            Just row -> do
+              setCookie "checkout_action" "single"
+              setCookie "checkout_event" (T.pack (show evtId))
+              setCookie "checkout_guest" "true"
+              page (checkoutPaymentPage Nothing (toEvent row) "Single event booking (guest)")
+
+    get "/checkout/guest/use-pass/:eventId" $ do
+      eventId <- pathParam "eventId"
+      case readMaybe eventId :: Maybe Int of
+        Nothing -> redirect "/events"
+        Just evtId -> do
+          mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
+          case mEvent of
+            Nothing -> redirect "/events"
+            Just row -> page (checkoutGuestUsePassPage (toEvent row))
+
+    post "/checkout/guest/use-pass/:eventId/confirm" $ do
+      eventId <- pathParam "eventId"
+      passCode <- formParam "pass_code"
+      case readMaybe eventId :: Maybe Int of
+        Nothing -> redirect "/events"
+        Just evtId -> do
+          mPass <- liftIO $ withDb $ \conn -> getPassByCode conn passCode
+          case mPass of
+            Nothing -> do
+              status status404
+              html $ renderText $ div_ [class_ "text-red-800"] "Invalid pass code"
+            Just passRow -> do
+              if prRemainingClasses passRow <= 0
+                then do
+                  status status400
+                  html $ renderText $ div_ [class_ "text-red-800"] "This pass has no classes remaining"
+                else do
+                  liftIO $ withDb $ \conn -> usePass conn (prId passRow)
+                  _ <- liftIO $ withDb $ \conn -> createOrder conn Nothing (Just (prId passRow)) evtId
+                  mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
+                  case mEvent of
+                    Nothing -> redirect "/events"
+                    Just row -> do
+                      clearCookie "checkout_event"
+                      clearCookie "checkout_guest"
+                      page (checkoutConfirmationPage Nothing (toEvent row) (Just (toPass passRow)))
+
+    get "/checkout/guest/buy-pass/:eventId" $ do
+      eventId <- pathParam "eventId"
+      case readMaybe eventId :: Maybe Int of
+        Nothing -> redirect "/events"
+        Just evtId -> do
+          mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
+          case mEvent of
+            Nothing -> redirect "/events"
+            Just row -> page (checkoutBuyPassPage Nothing (toEvent row))
+
+    get "/checkout/guest/buy-pass/:eventId/:ptype" $ do
+      eventId <- pathParam "eventId"
+      ptype <- pathParam "ptype"
+      case readMaybe eventId :: Maybe Int of
+        Nothing -> redirect "/events"
+        Just evtId -> do
+          mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
+          case mEvent of
+            Nothing -> redirect "/events"
+            Just row -> do
+              let passType = passTypeFromText (T.pack ptype)
+              setCookie "checkout_action" "buy_pass"
+              setCookie "checkout_event" (T.pack (show evtId))
+              setCookie "checkout_pass_type" (T.pack ptype)
+              setCookie "checkout_guest" "true"
+              page (checkoutPaymentPage Nothing (toEvent row) (passTypeName passType <> " - " <> passTypePrice passType <> " (guest)"))
+
+    -- ========== Payment (fake/stripe placeholder) ==========
+    post "/checkout/pay" $ do
+      mUser <- getCurrentUser
+      mGuest <- getCookie "checkout_guest"
+      mAction <- getCookie "checkout_action"
+      mEventId <- getCheckoutEvent
+      mPassType <- getCookie "checkout_pass_type"
+      let isGuest = mGuest == Just "true"
+      case (mAction, mEventId) of
+        (Just "single", Just evtId) -> do
+          _ <- liftIO $ withDb $ \conn -> createOrder conn
+            (if isGuest then Nothing else fmap usrId mUser) Nothing evtId
+          mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
+          case mEvent of
+            Nothing -> redirect "/events"
+            Just row -> do
+              clearCookie "checkout_event"
+              clearCookie "checkout_action"
+              clearCookie "checkout_guest"
+              page (checkoutConfirmationPage mUser (toEvent row) Nothing)
+        (Just "buy_pass", Just evtId) -> do
+          let passType = maybe Pass5 passTypeFromText mPassType
+              classes = passTypeClasses passType
+          if isGuest
+            then do
+              code <- liftIO generatePassCode
+              passId <- liftIO $ withDb $ \conn -> createPass conn Nothing (Just code) passType classes classes
+              _ <- liftIO $ withDb $ \conn -> createOrder conn Nothing (Just passId) evtId
+              mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
+              case mEvent of
+                Nothing -> redirect "/events"
+                Just row -> do
+                  passRow <- liftIO $ withDb $ \conn -> do
+                    rows <- PG.query conn "SELECT id, user_id, pass_code, pass_type, total_classes, remaining_classes, created_at FROM passes WHERE id = ?" (Only passId)
+                    return $ case rows of
+                      [] -> Nothing
+                      (r : _) -> Just r
+                  clearCookie "checkout_event"
+                  clearCookie "checkout_action"
+                  clearCookie "checkout_pass_type"
+                  clearCookie "checkout_guest"
+                  page (checkoutConfirmationPage Nothing (toEvent row) (fmap toPass passRow))
+            else do
+              passId <- liftIO $ withDb $ \conn -> createPass conn (fmap usrId mUser) Nothing passType classes classes
+              _ <- liftIO $ withDb $ \conn -> createOrder conn (fmap usrId mUser) (Just passId) evtId
+              mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
+              case mEvent of
+                Nothing -> redirect "/events"
+                Just row -> do
+                  passRow <- liftIO $ withDb $ \conn -> do
+                    rows <- PG.query conn "SELECT id, user_id, pass_code, pass_type, total_classes, remaining_classes, created_at FROM passes WHERE id = ?" (Only passId)
+                    return $ case rows of
+                      [] -> Nothing
+                      (r : _) -> Just r
+                  clearCookie "checkout_event"
+                  clearCookie "checkout_action"
+                  clearCookie "checkout_pass_type"
+                  page (checkoutConfirmationPage mUser (toEvent row) (fmap toPass passRow))
+        _ -> redirect "/events"
+
+    -- ========== Authenticated user pages ==========
     get "/my-events" $ do
       mUser <- getCurrentUser
       case mUser of
-        Nothing -> do
-          status status401
-          text "Please log in"
+        Nothing -> status status401 >> text "Please log in"
         Just user -> do
-          evs <- liftIO $ withDb $ \conn -> getUserSignups conn (usrId user)
-          page (myEventsPage (Just user) (map toEvent evs))
+          orders <- liftIO $ withDb $ \conn -> getUserOrders conn (usrId user)
+          -- Get event details for each order
+          eventRows <- liftIO $ withDb $ \conn -> do
+            mapM (\o -> getEventById conn (orEventId o)) orders
+          let events = [toEvent e | Just e <- eventRows]
+          page (myEventsPage (Just user) events)
     get "/passes" $ do
       mUser <- getCurrentUser
       case mUser of
-        Nothing -> do
-          status status401
-          text "Please log in"
+        Nothing -> status status401 >> text "Please log in"
         Just user -> do
-          evs <- liftIO $ withDb $ \conn -> getUserPasses conn (usrId user)
-          page (passesPage (Just user) (map toEvent evs))
-    post "/events/:id/signup" $ do
-      mUser <- getCurrentUser
-      case mUser of
-        Nothing -> do
-          status status401
-          text "Please log in"
-        Just user -> do
-          eventId <- pathParam "id"
-          case readMaybe eventId of
-            Nothing -> do
-              status status400
-              text "Invalid event ID"
-            Just evtId -> do
-              liftIO $ withDb $ \conn -> signUpForEvent conn (usrId user) evtId
-              redirect "/my-events"
-    post "/events/:id/purchase-pass" $ do
-      mUser <- getCurrentUser
-      case mUser of
-        Nothing -> do
-          status status401
-          text "Please log in"
-        Just user -> do
-          eventId <- pathParam "id"
-          case readMaybe eventId of
-            Nothing -> do
-              status status400
-              text "Invalid event ID"
-            Just evtId -> do
-              liftIO $ withDb $ \conn -> purchasePass conn (usrId user) evtId
-              redirect "/passes"
-    -- Admin routes (require admin role)
+          userPasses <- liftIO $ withDb $ \conn -> getUserPasses conn (usrId user)
+          page (passesPage (Just user) (map toPass userPasses))
+
+    -- ========== Admin routes ==========
     get "/admin" $ do
       mUser <- getCurrentUser
       case mUser of
-        Nothing -> do
-          status status401
-          text "Please log in"
+        Nothing -> status status401 >> text "Please log in"
         Just user ->
           if usrRole user /= Admin
-            then do
-              status status401
-              text "Admin access required"
+            then status status401 >> text "Admin access required"
             else do
               evs <- liftIO $ withDb getEvents
               page (adminEventList (Just user) (map toEvent evs))
     get "/admin/events/:id" $ do
       mUser <- getCurrentUser
       case mUser of
-        Nothing -> do
-          status status401
-          text "Please log in"
+        Nothing -> status status401 >> text "Please log in"
         Just user ->
           if usrRole user /= Admin
-            then do
-              status status401
-              text "Admin access required"
+            then status status401 >> text "Admin access required"
             else do
               eventId <- pathParam "id"
-              case readMaybe eventId of
-                Nothing -> do
-                  status status400
-                  text "Invalid event ID"
+              case readMaybe eventId :: Maybe Int of
+                Nothing -> status status400 >> text "Invalid event ID"
                 Just evtId -> do
                   mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
                   case mEvent of
-                    Nothing -> do
-                      status status404
-                      text "Event not found"
+                    Nothing -> status status404 >> text "Event not found"
                     Just row -> page (adminEditEvent (Just user) (toEvent row))
     post "/admin/events/:id" $ do
       mUser <- getCurrentUser
       case mUser of
-        Nothing -> do
-          status status401
-          text "Please log in"
+        Nothing -> status status401 >> text "Please log in"
         Just user ->
           if usrRole user /= Admin
-            then do
-              status status401
-              text "Admin access required"
+            then status status401 >> text "Admin access required"
             else do
               eventId <- pathParam "id"
-              case readMaybe eventId of
-                Nothing -> do
-                  status status400
-                  text "Invalid event ID"
+              case readMaybe eventId :: Maybe Int of
+                Nothing -> status status400 >> text "Invalid event ID"
                 Just evtId -> do
                   title <- formParam "title"
                   date  <- formParam "date"
                   place <- formParam "place"
                   category <- formParam "category"
                   liftIO $ withDb $ \conn -> updateEvent conn evtId title date place category
-                  html $ renderText $ div_
-                    [ class_ "flex items-center gap-2"
-                    ] $ do
+                  html $ renderText $ div_ [class_ "flex items-center gap-2"] $ do
                     span_ [class_ "text-emerald-600 font-bold"] "✓"
                     span_ [] "Event updated successfully!"
-    -- Static assets
+
+    -- ========== Static assets ==========
     get "/assets/htmx.js" $ asset "text/javascript; charset=utf-8" htmxJs
     get "/assets/hyperscript.js" $ asset "text/javascript; charset=utf-8" hyperscriptJs
     get "/assets/app.css" $ asset "text/css; charset=utf-8" appCss
