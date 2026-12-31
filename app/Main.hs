@@ -527,7 +527,7 @@ main = do
           case mPass of
             Nothing -> do
               status status404
-              html $ renderText $ div_ [class_ "text-red-800"] "Invalid pass code"
+              html $ renderText $ div_ [class_ "text-red-800"] "Invalid pass code. Please check and try again."
             Just passRow -> do
               if prRemainingClasses passRow <= 0
                 then do
@@ -536,13 +536,9 @@ main = do
                 else do
                   liftIO $ withDb $ \conn -> usePass conn (prId passRow)
                   _ <- liftIO $ withDb $ \conn -> createOrder conn Nothing (Just (prId passRow)) evtId
-                  mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
-                  case mEvent of
-                    Nothing -> redirect "/events"
-                    Just row -> do
-                      clearCookie "checkout_event"
-                      clearCookie "checkout_guest"
-                      page (checkoutConfirmationPage Nothing (toEvent row) (Just (toPass passRow)))
+                  clearCookie "checkout_event"
+                  clearCookie "checkout_guest"
+                  html $ renderText $ div_ [class_ "text-emerald-800"] "Pass applied successfully! Redirecting..."
 
     get "/checkout/guest/buy-pass/:eventId" $ do
       eventId <- pathParam "eventId"

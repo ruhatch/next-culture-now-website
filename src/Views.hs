@@ -77,11 +77,11 @@ spinner = div_
   , id_ "spinner"
   ] ""
 
--- Error message container (hidden by default)
+-- Error message container (empty by default, filled via htmx)
 errorDiv :: Html ()
 errorDiv = div_
   [ id_ "error-message"
-  , class_ "hidden mt-4 p-3 rounded bg-red-100 text-red-800 text-sm"
+  , class_ "mt-4 p-3 rounded bg-red-100 text-red-800 text-sm empty:hidden"
   ] ""
 
 -- Success toast container for growl-style notifications
@@ -419,7 +419,15 @@ checkoutGuestUsePassPage event = layout "Use Pass Code" Nothing $ do
   h1_ [class_ "text-3xl font-semibold"] "Use Pass Code"
   div_ [class_ "mt-4 p-4 rounded-lg bg-stone-100"] $ do
     div_ [class_ "font-medium"] (toHtml (evTitle event))
-  form_ [method_ "post", action_ ("/checkout/guest/use-pass/" <> T.pack (show (evId event)) <> "/confirm"), class_ "mt-6 space-y-4"] $ do
+  errorDiv
+  form_
+    [ hxPost_ ("/checkout/guest/use-pass/" <> T.pack (show (evId event)) <> "/confirm")
+    , hxTarget_ "#error-message"
+    , hxSwap_ "innerHTML"
+    , hxDisabledElt_ "find input, button"
+    , class_ "mt-6 space-y-4"
+    , hs_ "on htmx:afterRequest if event.detail.successful then wait 2s then set location to '/events'"
+    ] $ do
     div_ $ do
       label_ [for_ "pass_code", class_ "block text-sm font-medium"] "Pass Code"
       input_
@@ -429,9 +437,12 @@ checkoutGuestUsePassPage event = layout "Use Pass Code" Nothing $ do
         , required_ ""
         , placeholder_ "Enter your pass code"
         , class_ "mt-1 block w-full rounded border border-stone-300 px-3 py-2 font-mono"
+        , hs_ "on htmx:afterRequest if event.detail.successful then set my value to '' else add .hidden to #error-message"
         ]
     div_ $
-      button_ [type_ "submit", class_ "rounded bg-emerald-700 px-4 py-2 text-white hover:bg-emerald-800"] "Use Pass"
+      button_ [type_ "submit", class_ "rounded bg-emerald-700 px-4 py-2 text-white hover:bg-emerald-800 flex items-center gap-2"] $ do
+        spinner
+        span_ [] "Use Pass"
 
 -- Checkout: buy a new pass (choose type)
 checkoutBuyPassPage :: Maybe User -> Event -> Html ()
@@ -440,8 +451,12 @@ checkoutBuyPassPage mUser event = layout "Buy Pass" mUser $ do
   div_ [class_ "mt-4 p-4 rounded-lg bg-stone-100"] $ do
     div_ [class_ "font-medium"] (toHtml (evTitle event))
   div_ [class_ "mt-6 grid gap-4 sm:grid-cols-2"] $ do
-    passCard Pass5 "5-Class Pack" "£50" ("/checkout/buy-pass/" <> T.pack (show (evId event)) <> "/5")
-    passCard Pass10 "10-Class Pack" "£90" ("/checkout/buy-pass/" <> T.pack (show (evId event)) <> "/10")
+    let basePath = case mUser of
+          Nothing -> "/checkout/guest/buy-pass/"
+          Just _  -> "/checkout/buy-pass/"
+        eventIdStr = T.pack (show (evId event))
+    passCard Pass5 "5-Class Pack" "£50" (basePath <> eventIdStr <> "/5")
+    passCard Pass10 "10-Class Pack" "£90" (basePath <> eventIdStr <> "/10")
   where
     passCard :: PassType -> Text -> Text -> Text -> Html ()
     passCard _ name price url = a_
