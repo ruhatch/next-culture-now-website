@@ -2,6 +2,8 @@
 
 -- | Scaleway Transactional Email API client.
 -- Provides a direct function to send emails via the Scaleway API.
+-- Can be wired into the EmailEffects algebra via polysemy 'interpret'
+-- once the type inference issues are resolved.
 module Email.Scaleway
   ( ScalewayEmailConfig(..)
   , sendEmailViaScaleway
