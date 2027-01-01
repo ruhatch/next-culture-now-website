@@ -25,6 +25,8 @@ executable haskell-events
     Types.Pass
     Auth.Password
     Auth.Session
+    Email.Effects
+    Email.Scaleway
     Views.Layout
     Views.Event
     Views.Auth
@@ -35,8 +37,12 @@ executable haskell-events
     , bytestring
     , cryptohash-sha256
     , file-embed
+    , http-client
+    , http-client-tls
     , http-types
+    , aeson
     , lucid2
+    , polysemy
     , postgresql-simple
     , scotty            >=0.22 && <0.31
     , text
