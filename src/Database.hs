@@ -38,7 +38,7 @@ data SessionRow = SessionRow
   { srToken   :: Text
   , srUserId  :: Int
   , srExpires :: Text
-  }
+  } deriving (Show)
 
 instance FromRow SessionRow where
   fromRow = SessionRow
@@ -52,7 +52,7 @@ data OrderRow = OrderRow
   , orPassId    :: Maybe Int
   , orEventId   :: Int
   , orCreatedAt :: Text
-  }
+  } deriving (Show)
 
 instance FromRow OrderRow where
   fromRow = OrderRow

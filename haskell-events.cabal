@@ -19,12 +19,19 @@ executable haskell-events
   hs-source-dirs: app, src
   other-modules:
     Database
+    Database.Effects
+    Database.Postgres
+    Database.Mock
     Routes
     Types.Event
     Types.User
     Types.Pass
     Auth.Password
+    Auth.Password.Effects
+    Auth.Password.Interpreter
     Auth.Session
+    Auth.Session.Effects
+    Auth.Session.Interpreter
     Email.Effects
     Email.Scaleway
     Views.Layout
@@ -35,6 +42,7 @@ executable haskell-events
   build-depends:
     , base              >=4.18 && <5
     , bytestring
+    , containers
     , cryptohash-sha256
     , file-embed
     , http-client

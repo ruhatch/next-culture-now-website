@@ -13,7 +13,7 @@ data Event = Event
   , evDate     :: Text
   , evPlace    :: Text
   , evCategory :: Text
-  }
+  } deriving (Show)
 
 data EventRow = EventRow
   { erId       :: Int

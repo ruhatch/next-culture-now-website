@@ -22,7 +22,7 @@ data Pass = Pass
   , psTotalClasses     :: Int
   , psRemainingClasses :: Int
   , psPassCode         :: Maybe Text
-  }
+  } deriving (Show)
 
 data PassRow = PassRow
   { prId               :: Int

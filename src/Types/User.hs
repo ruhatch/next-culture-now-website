@@ -20,7 +20,7 @@ data User = User
   { usrId    :: Int
   , usrEmail :: Text
   , usrRole  :: Role
-  }
+  } deriving (Show)
 
 data UserRow = UserRow
   { urId           :: Int
