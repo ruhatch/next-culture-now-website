@@ -4,3 +4,8 @@ result-*
 .direnv/
 .env
 static/app.css
+node_modules/
+.playwright-browsers/
+test-results/
+playwright-report/
+/package-lock.json

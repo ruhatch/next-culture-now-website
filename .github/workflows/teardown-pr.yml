@@ -1,0 +1,92 @@
+name: Teardown PR Deployment
+
+on:
+  pull_request:
+    types: [closed]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: write
+
+jobs:
+  teardown:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Install Nix
+        uses: cachix/install-nix-action@v27
+        with:
+          extra_nix_config: |
+            accept-flake-config = true
+
+      - name: Install tools
+        run: |
+          nix profile install nixpkgs#just nixpkgs#scaleway-cli
+
+      - name: Find and delete container
+        env:
+          SCW_ACCESS_KEY: ${{ secrets.SCALEWAY_ACCESS_KEY }}
+          SCW_SECRET_KEY: ${{ secrets.SCALEWAY_SECRET_KEY }}
+          SCW_DEFAULT_ORGANIZATION_ID: ${{ secrets.SCALEWAY_ORGANIZATION_ID }}
+          SCW_DEFAULT_PROJECT_ID: ${{ secrets.SCALEWAY_PROJECT_ID }}
+          SCW_DEFAULT_REGION: fr-par
+          SCW_DEFAULT_ZONE: fr-par-1
+        run: |
+          PR_NUM=${{ github.event.pull_request.number }}
+          CONTAINER_NAME="haskell-events-pr-${PR_NUM}"
+          
+          # Find container by name
+          CONTAINER_ID=$(scw container container list \
+            namespace-id="${{ secrets.SCALEWAY_NAMESPACE_ID }}" \
+            name="$CONTAINER_NAME" \
+            --output json | jq -r '.[0].id // empty')
+          
+          if [ -n "$CONTAINER_ID" ]; then
+            just container-delete "$CONTAINER_ID"
+            echo "Deleted container: $CONTAINER_NAME ($CONTAINER_ID)"
+          else
+            echo "Container $CONTAINER_NAME not found, skipping"
+          fi
+
+      - name: Delete database
+        env:
+          SCW_ACCESS_KEY: ${{ secrets.SCALEWAY_ACCESS_KEY }}
+          SCW_SECRET_KEY: ${{ secrets.SCALEWAY_SECRET_KEY }}
+          SCW_DEFAULT_ORGANIZATION_ID: ${{ secrets.SCALEWAY_ORGANIZATION_ID }}
+          SCW_DEFAULT_PROJECT_ID: ${{ secrets.SCALEWAY_PROJECT_ID }}
+          SCW_DEFAULT_REGION: fr-par
+          SCW_DEFAULT_ZONE: fr-par-1
+        run: |
+          PR_NUM=${{ github.event.pull_request.number }}
+          DB_NAME="pr-${PR_NUM}-events"
+          
+          # Find database by name
+          DB_ID=$(scw sdb-sql database list \
+            name="$DB_NAME" \
+            --output json | jq -r '.[0].id // empty')
+          
+          if [ -n "$DB_ID" ]; then
+            just db-delete "$DB_ID"
+            echo "Deleted database: $DB_NAME ($DB_ID)"
+          else
+            echo "Database $DB_NAME not found, skipping"
+          fi
+
+      - name: Comment on PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          MERGED: ${{ github.event.pull_request.merged }}
+        run: |
+          if [ "$MERGED" = "true" ]; then
+            BODY="## Teardown Complete\n\nThe testing deployment for this PR has been cleaned up (container and database deleted)."
+          else
+            BODY="## Teardown Complete\n\nThe testing deployment for this PR has been cleaned up (container and database deleted). The PR was closed without merging."
+          fi
+          printf '%b' "$BODY" > /tmp/pr-comment.md
+          gh api repos/${{ github.repository }}/issues/$PR_NUMBER/comments \
+            -X POST \
+            -F body=@/tmp/pr-comment.md

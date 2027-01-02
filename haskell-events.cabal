@@ -17,12 +17,56 @@ executable haskell-events
   import:         shared
   main-is:        Main.hs
   hs-source-dirs: app, src
-  other-modules:  Views
+  other-modules:
+    Database
+    Database.Effects
+    Database.Postgres
+    Database.Mock
+    Routes
+    Types.Event
+    Types.User
+    Types.Pass
+    Auth.Password
+    Auth.Password.Effects
+    Auth.Password.Interpreter
+    Auth.Session
+    Auth.Session.Effects
+    Auth.Session.Interpreter
+    Email.Effects
+    Email.Scaleway
+    Email.Templates
+    PassCode.Effects
+    PassCode.Interpreter
+    Views.Layout
+    Views.Event
+    Views.Auth
+    Views.Checkout
+    Views.Admin
   build-depends:
-    , base        >=4.18 && <5
+    , base              >=4.18 && <5
     , bytestring
+    , containers
+    , cryptohash-sha256
     , file-embed
+    , http-client
+    , http-client-tls
+    , http-types
+    , aeson
     , lucid2
-    , scotty      >=0.22 && <0.31
+    , polysemy
+    , postgresql-simple
+    , scotty            >=0.22 && <0.31
     , text
+    , time
   -- Non-threaded RTS on purpose: lean for a ~1 vCPU serverless container.
+
+executable haskell-events-migrate
+  import:         shared
+  main-is:        Migrate.hs
+  hs-source-dirs: app
+  build-depends:
+    , base              >=4.18 && <5
+    , directory
+    , filepath
+    , postgresql-simple
+    , text

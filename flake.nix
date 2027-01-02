@@ -67,9 +67,15 @@
             just
             curl
             skopeo # push the image to Scaleway Container Registry
-            postgresql # psql client for the serverless SQL database
+            scaleway-cli # scw CLI for Scaleway API
+            postgresql # psql client + server for local test database
+            nodejs_22 # for Playwright testing
             nixpkgs-fmt
           ];
+          # Playwright browsers path
+          shellHook = ''
+            export PLAYWRIGHT_BROWSERS_PATH="$PWD/.playwright-browsers"
+          '';
         };
       };
     };
