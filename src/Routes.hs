@@ -99,9 +99,8 @@ getEmailConfigIO = do
 
 -- Get the event being checked out from the cookie.
 getCheckoutEvent :: ActionM (Maybe Int)
-getCheckoutEvent = do
-  mCookie <- getCookie "checkout_event"
-  case mCookie of
+getCheckoutEvent =
+  getCookie "checkout_event" >>= \case
     Nothing -> return Nothing
     Just c -> return $ readMaybe (T.unpack c)
 
@@ -139,12 +138,9 @@ app mEmailConfig = do
               [] -> return Nothing
               (c : _) -> do
                 let token = T.drop 8 c
-                runEffects $ do
-                  mSession <- DBE.findSession token
-                  case mSession of
-                    Nothing -> return Nothing
-                    Just session ->
-                      DBE.findUserById (srUserId session)
+                runEffects $ DBE.findSession token >>= \case
+                  Nothing -> return Nothing
+                  Just session -> DBE.findUserById (srUserId session)
 
   -- ========== Public routes ==========
   get "/" $ do
@@ -160,9 +156,8 @@ app mEmailConfig = do
     eventId <- pathParam "id"
     case readMaybe eventId :: Maybe Int of
       Nothing -> status status400 >> text "Invalid event ID"
-      Just evtId -> do
-        mEvent <- runEffects $ DBE.getEventById evtId
-        case mEvent of
+      Just evtId ->
+        runEffects (DBE.getEventById evtId) >>= \case
           Nothing -> status status404 >> text "Event not found"
           Just event -> page (eventDetailPage mUser event)
   get "/about" $ do
@@ -185,24 +180,22 @@ app mEmailConfig = do
   post "/login" $ do
     email <- formParam "email"
     password <- formParam "password"
-    result <- runEffects $ do
-      mUserRow <- DBE.findUserByEmailForAuth email
-      case mUserRow of
-        Nothing -> return $ Left ("Invalid email or password" :: Text)
-        Just userRow -> do
-          valid <- verifyPassword password (urPasswordHash userRow)
-          if not valid
-            then return $ Left ("Invalid email or password" :: Text)
-            else if not (urVerified userRow)
-              then do
-                vToken <- generateToken
-                DBE.createEmailVerification (urId userRow) vToken
-                return $ Right (Left vToken)
-              else do
-                token <- generateToken
-                expiresAt <- computeExpiry
-                DBE.createSession token (urId userRow) expiresAt
-                return $ Right (Right token)
+    result <- runEffects $ DBE.findUserByEmailForAuth email >>= \case
+      Nothing -> return $ Left ("Invalid email or password" :: Text)
+      Just userRow -> do
+        valid <- verifyPassword password (urPasswordHash userRow)
+        if not valid
+          then return $ Left ("Invalid email or password" :: Text)
+          else if not (urVerified userRow)
+            then do
+              vToken <- generateToken
+              DBE.createEmailVerification (urId userRow) vToken
+              return $ Right (Left vToken)
+            else do
+              token <- generateToken
+              expiresAt <- computeExpiry
+              DBE.createSession token (urId userRow) expiresAt
+              return $ Right (Right token)
     case result of
       Left err -> html $ renderText $ div_ [class_ "text-red-800"] (toHtml (err :: Text))
       Right (Left vToken) -> do
@@ -221,16 +214,14 @@ app mEmailConfig = do
   post "/register" $ do
     email <- formParam "email"
     password <- formParam "password"
-    result <- runEffects $ do
-      mExisting <- DBE.findUserByEmail email
-      case mExisting of
-        Just _ -> return $ Left ("Email already registered." :: Text)
-        Nothing -> do
-          hash <- hashPassword password
-          userId <- DBE.createUser email hash Attendee
-          vToken <- generateToken
-          DBE.createEmailVerification userId vToken
-          return $ Right (userId, vToken)
+    result <- runEffects $ DBE.findUserByEmail email >>= \case
+      Just _ -> return $ Left ("Email already registered." :: Text)
+      Nothing -> do
+        hash <- hashPassword password
+        userId <- DBE.createUser email hash Attendee
+        vToken <- generateToken
+        DBE.createEmailVerification userId vToken
+        return $ Right (userId, vToken)
     case result of
       Left err -> html $ renderText $ div_ [class_ "p-4"] $
         div_ [class_ "text-red-800"] (toHtml (err :: Text))
@@ -242,14 +233,12 @@ app mEmailConfig = do
         page (registerSuccessPage verifyUrl)
   get "/verify/:token" $ do
     vToken <- pathParam "token"
-    result <- runEffects $ do
-      mVerif <- DBE.findVerificationByToken (T.pack vToken)
-      case mVerif of
-        Nothing -> return Nothing
-        Just (_, userId) -> do
-          DBE.markUserVerified userId
-          mUser <- DBE.findUserById userId
-          return (fmap usrEmail mUser)
+    result <- runEffects $ DBE.findVerificationByToken (T.pack vToken) >>= \case
+      Nothing -> return Nothing
+      Just (_, userId) -> do
+        DBE.markUserVerified userId
+        mUser <- DBE.findUserById userId
+        return (fmap usrEmail mUser)
     case result of
       Just userEmail -> do
         _ <- runEffects $ sendEmail userEmail "Welcome to Next Culture Now!"
@@ -257,8 +246,7 @@ app mEmailConfig = do
         page (verifyEmailPage True)
       Nothing -> page (verifyEmailPage False)
   post "/logout" $ do
-    mCookie <- header "cookie"
-    case mCookie of
+    header "cookie" >>= \case
       Nothing -> redirect "/"
       Just cookieHeader -> do
         let cookies = T.splitOn "; " (T.pack (TL.unpack cookieHeader))
@@ -282,14 +270,12 @@ app mEmailConfig = do
 
   get "/checkout" $ do
     mUser <- getCurrentUserEff
-    mEventId <- getCheckoutEvent
-    case mEventId of
+    getCheckoutEvent >>= \case
       Nothing -> redirect "/events"
-      Just evtId -> do
-        mEvent <- runEffects $ DBE.getEventById evtId
-        case mEvent of
+      Just evtId ->
+        runEffects (DBE.getEventById evtId) >>= \case
           Nothing -> redirect "/events"
-          Just event -> do
+          Just event ->
             case mUser of
               Nothing -> page (checkoutGuestPage event)
               Just user -> do
@@ -305,9 +291,8 @@ app mEmailConfig = do
         eventId <- pathParam "eventId"
         case readMaybe eventId :: Maybe Int of
           Nothing -> redirect "/events"
-          Just evtId -> do
-            mEvent <- runEffects $ DBE.getEventById evtId
-            case mEvent of
+          Just evtId ->
+            runEffects (DBE.getEventById evtId) >>= \case
               Nothing -> redirect "/events"
               Just event -> do
                 setCookie "checkout_action" "single"
@@ -322,9 +307,8 @@ app mEmailConfig = do
         eventId <- pathParam "eventId"
         case readMaybe eventId :: Maybe Int of
           Nothing -> redirect "/events"
-          Just evtId -> do
-            mEvent <- runEffects $ DBE.getEventById evtId
-            case mEvent of
+          Just evtId ->
+            runEffects (DBE.getEventById evtId) >>= \case
               Nothing -> redirect "/events"
               Just event -> do
                 userPasses <- runEffects $ DBE.getUserPasses (usrId user)
@@ -366,9 +350,8 @@ app mEmailConfig = do
         eventId <- pathParam "eventId"
         case readMaybe eventId :: Maybe Int of
           Nothing -> redirect "/events"
-          Just evtId -> do
-            mEvent <- runEffects $ DBE.getEventById evtId
-            case mEvent of
+          Just evtId ->
+            runEffects (DBE.getEventById evtId) >>= \case
               Nothing -> redirect "/events"
               Just event -> page (checkoutBuyPassPage (Just user) event)
 
@@ -381,9 +364,8 @@ app mEmailConfig = do
         ptype <- pathParam "ptype"
         case readMaybe eventId :: Maybe Int of
           Nothing -> redirect "/events"
-          Just evtId -> do
-            mEvent <- runEffects $ DBE.getEventById evtId
-            case mEvent of
+          Just evtId ->
+            runEffects (DBE.getEventById evtId) >>= \case
               Nothing -> redirect "/events"
               Just event -> do
                 let passType = passTypeFromText (T.pack ptype)
@@ -397,9 +379,8 @@ app mEmailConfig = do
     eventId <- pathParam "eventId"
     case readMaybe eventId :: Maybe Int of
       Nothing -> redirect "/events"
-      Just evtId -> do
-        mEvent <- runEffects $ DBE.getEventById evtId
-        case mEvent of
+      Just evtId ->
+        runEffects (DBE.getEventById evtId) >>= \case
           Nothing -> redirect "/events"
           Just event -> do
             setCookie "checkout_action" "single"
@@ -411,9 +392,8 @@ app mEmailConfig = do
     eventId <- pathParam "eventId"
     case readMaybe eventId :: Maybe Int of
       Nothing -> redirect "/events"
-      Just evtId -> do
-        mEvent <- runEffects $ DBE.getEventById evtId
-        case mEvent of
+      Just evtId ->
+        runEffects (DBE.getEventById evtId) >>= \case
           Nothing -> redirect "/events"
           Just event -> page (checkoutGuestUsePassPage event)
 
@@ -422,12 +402,11 @@ app mEmailConfig = do
     passCode <- formParam "pass_code"
     case readMaybe eventId :: Maybe Int of
       Nothing -> redirect "/events"
-      Just evtId -> do
-        mPass <- runEffects $ DBE.findPassByCode passCode
-        case mPass of
+      Just evtId ->
+        runEffects (DBE.findPassByCode passCode) >>= \case
           Nothing -> do
             html $ renderText $ div_ [class_ "text-red-800"] "Invalid pass code. Please check and try again."
-          Just pass' -> do
+          Just pass' ->
             if psRemainingClasses pass' <= 0
               then do
                 html $ renderText $ div_ [class_ "text-red-800"] "This pass has no classes remaining"
@@ -459,9 +438,8 @@ app mEmailConfig = do
     eventId <- pathParam "eventId"
     case readMaybe eventId :: Maybe Int of
       Nothing -> redirect "/events"
-      Just evtId -> do
-        mEvent <- runEffects $ DBE.getEventById evtId
-        case mEvent of
+      Just evtId ->
+        runEffects (DBE.getEventById evtId) >>= \case
           Nothing -> redirect "/events"
           Just event -> page (checkoutBuyPassPage Nothing event)
 
@@ -470,9 +448,8 @@ app mEmailConfig = do
     ptype <- pathParam "ptype"
     case readMaybe eventId :: Maybe Int of
       Nothing -> redirect "/events"
-      Just evtId -> do
-        mEvent <- runEffects $ DBE.getEventById evtId
-        case mEvent of
+      Just evtId ->
+        runEffects (DBE.getEventById evtId) >>= \case
           Nothing -> redirect "/events"
           Just event -> do
             let passType = passTypeFromText (T.pack ptype)
@@ -596,9 +573,8 @@ app mEmailConfig = do
             eventId <- pathParam "id"
             case readMaybe eventId :: Maybe Int of
               Nothing -> status status400 >> text "Invalid event ID"
-              Just evtId -> do
-                mEvent <- runEffects $ DBE.getEventById evtId
-                case mEvent of
+              Just evtId ->
+                runEffects (DBE.getEventById evtId) >>= \case
                   Nothing -> status status404 >> text "Event not found"
                   Just event -> page (adminEditEvent (Just user) event)
   post "/admin/events/:id" $ do
