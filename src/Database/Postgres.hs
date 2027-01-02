@@ -27,6 +27,9 @@ runDatabasePostgres = interpret $ \case
     mRow <- embed $ withDb $ \conn -> getUserByEmail conn email
     return $ fmap toUser mRow
 
+  FindUserByEmailForAuth email ->
+    embed $ withDb $ \conn -> getUserByEmail conn email
+
   FindUserById uid -> do
     mRow <- embed $ withDb $ \conn -> getUserById conn uid
     return $ fmap toUser mRow
@@ -59,6 +62,10 @@ runDatabasePostgres = interpret $ \case
 
   FindPassByCode code -> do
     mRow <- embed $ withDb $ \conn -> getPassByCode conn code
+    return $ fmap toPass mRow
+
+  FindPassById pid -> do
+    mRow <- embed $ withDb $ \conn -> getPassById conn pid
     return $ fmap toPass mRow
 
   GetUserPasses uid -> do

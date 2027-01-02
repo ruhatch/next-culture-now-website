@@ -13,6 +13,7 @@ module Database
   , deleteSession
   , createPass
   , getPassByCode
+  , getPassById
   , getUserPasses
   , usePass
   , createOrder
@@ -161,6 +162,15 @@ getPassByCode conn code = do
   rows <- query conn
     "SELECT id, user_id, pass_code, pass_type, total_classes, remaining_classes, created_at::text FROM passes WHERE pass_code = ?"
     (Only code)
+  return $ case rows of
+    []      -> Nothing
+    (r : _) -> Just r
+
+getPassById :: Connection -> Int -> IO (Maybe PassRow)
+getPassById conn pid = do
+  rows <- query conn
+    "SELECT id, user_id, pass_code, pass_type, total_classes, remaining_classes, created_at::text FROM passes WHERE id = ?"
+    (Only pid)
   return $ case rows of
     []      -> Nothing
     (r : _) -> Just r

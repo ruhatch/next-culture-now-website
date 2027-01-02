@@ -46,6 +46,11 @@ runDatabaseMock = interpret $ \case
     db <- get @MockDb
     return $ M.lookup email (mockUsers db)
 
+  FindUserByEmailForAuth email -> do
+    db <- get @MockDb
+    -- Mock doesn't store password hashes, return Nothing
+    return Nothing
+
   FindUserById uid -> do
     db <- get @MockDb
     return $ find (\u -> usrId u == uid) (M.elems (mockUsers db))
@@ -103,6 +108,10 @@ runDatabaseMock = interpret $ \case
     where
       find _ [] = Nothing
       find p (x:xs) = if p x then Just x else find p xs
+
+  FindPassById pid -> do
+    db <- get @MockDb
+    return $ M.lookup pid (mockPasses db)
 
   GetUserPasses _uid -> do
     db <- get @MockDb

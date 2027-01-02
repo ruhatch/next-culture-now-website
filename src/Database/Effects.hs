@@ -7,6 +7,7 @@
 module Database.Effects
   ( Database(..)
   , findUserByEmail
+  , findUserByEmailForAuth
   , findUserById
   , createUser
   , markUserVerified
@@ -16,6 +17,7 @@ module Database.Effects
   , updateEvent
   , createPass
   , findPassByCode
+  , findPassById
   , getUserPasses
   , usePass
   , createOrder
@@ -31,7 +33,7 @@ import Data.Text (Text)
 import Polysemy
 
 import Types.Event (Event)
-import Types.User (User, Role)
+import Types.User (User, UserRow, Role)
 import Types.Pass (Pass, PassType)
 import Database (SessionRow, OrderRow)
 
@@ -40,6 +42,7 @@ import Database (SessionRow, OrderRow)
 data Database m a where
   -- User operations
   FindUserByEmail  :: Text -> Database m (Maybe User)
+  FindUserByEmailForAuth :: Text -> Database m (Maybe UserRow)
   FindUserById     :: Int -> Database m (Maybe User)
   CreateUser       :: Text -> Text -> Role -> Database m Int
   MarkUserVerified :: Int -> Database m ()
@@ -53,6 +56,7 @@ data Database m a where
   -- Pass operations
   CreatePass     :: Maybe Int -> Maybe Text -> PassType -> Int -> Int -> Database m Int
   FindPassByCode :: Text -> Database m (Maybe Pass)
+  FindPassById   :: Int -> Database m (Maybe Pass)
   GetUserPasses  :: Int -> Database m [Pass]
   UsePass        :: Int -> Database m ()
 

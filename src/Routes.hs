@@ -10,43 +10,31 @@ import Data.FileEmbed (embedFile)
 import Data.Text (Text)
 import Data.Text qualified as T
 import Data.Text.Lazy qualified as TL
-import Database
-import Database.PostgreSQL.Simple (Connection, Only (..))
-import Database.PostgreSQL.Simple qualified as PG
+import Database (SessionRow(..), OrderRow(..))
 import Lucid (Html, renderText, div_, span_, a_, class_, href_, toHtml)
 import Network.HTTP.Types (status400, status401, status404)
 import Text.Read (readMaybe)
 import Web.Scotty
 
-import Auth.Password (hp, vp)
 import Auth.Password.Effects (PasswordHash, hashPassword, verifyPassword)
 import Auth.Password.Interpreter (runPasswordHash)
-import Auth.Session (getCurrentUser, getCookie, setCookie, clearCookie, setSessionCookie, clearSessionCookie)
-import Auth.Session qualified as SessionDirect (generateToken, computeExpiry)
+import Auth.Session (getCookie, setCookie, clearCookie, setSessionCookie, clearSessionCookie)
 import Auth.Session.Effects (Session, generateToken, computeExpiry)
 import Auth.Session.Interpreter (runSession)
-import Database
 import Database.Effects (Database)
 import Database.Effects qualified as DBE
 import Database.Postgres (runDatabasePostgres)
-import Database.PostgreSQL.Simple (Connection, Only (..))
-import Database.PostgreSQL.Simple qualified as PG
 import Email.Effects (EmailEffects(..), sendEmail)
 import Email.Scaleway (ScalewayEmailConfig(..), sendEmailViaScalewayAPI)
 import Email.Templates
-import Lucid (Html, renderText, div_, span_, a_, class_, href_, toHtml)
-import Network.HTTP.Types (status400, status401, status404)
 import PassCode.Effects (PassCode, generatePassCode)
 import PassCode.Interpreter (runPassCode)
-import PassCode.Interpreter qualified as PassCodeDirect (generatePassCode)
 import Polysemy
 import Polysemy.Embed (Embed)
 import System.Environment (lookupEnv)
-import Text.Read (readMaybe)
-import Web.Scotty
 
-import Types.Event (EventRow, toEvent)
-import Types.Pass (PassRow, PassType (..), toPass, prId, prRemainingClasses)
+import Types.Event (toEvent)
+import Types.Pass (Pass(..), PassType (..), toPass)
 import Types.User (User (..), UserRow, Role (..), toUser, urId, urPasswordHash, urVerified)
 import Views.Admin (adminEventList, adminEditEvent)
 import Views.Auth (loginPage, registerPage, registerSuccessPage, verifyEmailPage, myEventsPage, passesPage)
@@ -69,15 +57,14 @@ asset contentType bytes = do
   raw (BL.fromStrict bytes)
 
 -- | The full effect stack for the application.
--- Interpretations are composed in 'runApp' below.
 type AppEffects = '[Database, PasswordHash, PassCode, EmailEffects, Session, Embed IO]
 
--- | No-op email interpreter (used when email config is not available).
+-- | No-op email interpreter.
 runEmailNoOp :: Sem (EmailEffects ': r) a -> Sem r a
 runEmailNoOp = interpret $ \case
   SendEmail _ _ _ -> return ()
 
--- | Email interpreter using Scaleway (requires Embed IO).
+-- | Email interpreter using Scaleway.
 interpretEmailToScaleway :: ScalewayEmailConfig -> Member (Embed IO) r => Sem (EmailEffects ': r) a -> Sem r a
 interpretEmailToScaleway config = interpret $ \case
   SendEmail to subject body -> do
@@ -85,8 +72,6 @@ interpretEmailToScaleway config = interpret $ \case
     return ()
 
 -- | Run an AppEffects computation in IO.
--- Composes all interpreters: each eliminates the head effect from the row.
--- Order: Database -> PasswordHash -> PassCode -> Email -> Session -> Embed IO -> IO
 runApp :: Maybe ScalewayEmailConfig -> Sem AppEffects a -> IO a
 runApp mEmailConfig =
   runM . runSession . runEmail . runPassCode . runPasswordHash . runDatabasePostgres
@@ -111,20 +96,6 @@ getEmailConfigIO = do
         , secApiEndpoint = T.pack endpoint
         }
     _ -> return Nothing
-
--- | Get Scaleway email config from environment variables.
-getEmailConfig :: ActionM (Maybe ScalewayEmailConfig)
-getEmailConfig = liftIO getEmailConfigIO
-
--- | Send an email directly (ActionM version, for routes not yet converted).
-sendEmailDirect :: Text -> Text -> Html () -> ActionM ()
-sendEmailDirect to subject bodyHtml = do
-  mConfig <- getEmailConfig
-  case mConfig of
-    Nothing -> return ()
-    Just config -> do
-      let bodyText = TL.toStrict (renderText bodyHtml)
-      liftIO $ sendEmailViaScalewayAPI config to subject bodyText
 
 -- Get the event being checked out from the cookie.
 getCheckoutEvent :: ActionM (Maybe Int)
@@ -152,87 +123,105 @@ passTypeName :: PassType -> Text
 passTypeName Pass5  = "5-Class Pack"
 passTypeName Pass10 = "10-Class Pack"
 
--- Fetch a PassRow by ID.
-getPassById :: Connection -> Int -> IO (Maybe PassRow)
-getPassById conn passId = do
-  rows <- PG.query conn "SELECT id, user_id, pass_code, pass_type, total_classes, remaining_classes, created_at::text FROM passes WHERE id = ?" (Only passId) :: IO [PassRow]
-  return $ case rows of
-    []      -> Nothing
-    (r : _) -> Just r
-
 app :: Maybe ScalewayEmailConfig -> ScottyM ()
 app mEmailConfig = do
+  let runEffects = liftIO . runApp mEmailConfig
+
+  -- Get current user: read session cookie (ActionM) + lookup via Database effect
+  let getCurrentUserEff = do
+        mCookie <- header "cookie"
+        case mCookie of
+          Nothing -> return Nothing
+          Just cookieHeader -> do
+            let cookies = T.splitOn "; " (T.pack (TL.unpack cookieHeader))
+                sessionCookie = filter ("session=" `T.isPrefixOf`) cookies
+            case sessionCookie of
+              [] -> return Nothing
+              (c : _) -> do
+                let token = T.drop 8 c
+                runEffects $ do
+                  mSession <- DBE.findSession token
+                  case mSession of
+                    Nothing -> return Nothing
+                    Just session ->
+                      DBE.findUserById (srUserId session)
+
   -- ========== Public routes ==========
   get "/" $ do
-    mUser <- getCurrentUser
-    evs <- liftIO $ withDb getEvents
-    page (homePage mUser (map toEvent evs))
+    mUser <- getCurrentUserEff
+    evs <- runEffects DBE.getAllEvents
+    page (homePage mUser evs)
   get "/events" $ do
-    mUser <- getCurrentUser
-    evs <- liftIO $ withDb getEvents
-    page (allEventsPage mUser (map toEvent evs))
+    mUser <- getCurrentUserEff
+    evs <- runEffects DBE.getAllEvents
+    page (allEventsPage mUser evs)
   get "/events/:id" $ do
-    mUser <- getCurrentUser
+    mUser <- getCurrentUserEff
     eventId <- pathParam "id"
     case readMaybe eventId :: Maybe Int of
       Nothing -> status status400 >> text "Invalid event ID"
       Just evtId -> do
-        mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
+        mEvent <- runEffects $ DBE.getEventById evtId
         case mEvent of
           Nothing -> status status404 >> text "Event not found"
-          Just row -> page (eventDetailPage mUser (toEvent row))
+          Just event -> page (eventDetailPage mUser event)
   get "/about" $ do
-    mUser <- getCurrentUser
+    mUser <- getCurrentUserEff
     page (aboutPage mUser)
   get "/yoga" $ do
-    mUser <- getCurrentUser
-    evs <- liftIO $ withDb $ \conn -> getEventsByCategory conn "yoga"
-    page (yogaPage mUser (map toEvent evs))
+    mUser <- getCurrentUserEff
+    evs <- runEffects $ DBE.getEventsByCategory "yoga"
+    page (yogaPage mUser evs)
   get "/possibility-management" $ do
-    mUser <- getCurrentUser
-    evs <- liftIO $ withDb $ \conn -> getEventsByCategory conn "possibility-management"
-    page (possibilityManagementPage mUser (map toEvent evs))
+    mUser <- getCurrentUserEff
+    evs <- runEffects $ DBE.getEventsByCategory "possibility-management"
+    page (possibilityManagementPage mUser evs)
   get "/healthz" $ text "ok"
 
   -- ========== Auth routes ==========
   get "/login" $ do
-    mUser <- getCurrentUser
+    mUser <- getCurrentUserEff
     page (loginPage mUser)
   post "/login" $ do
     email <- formParam "email"
     password <- formParam "password"
-    mUserRow <- liftIO $ withDb $ \conn -> getUserByEmail conn email
-    case mUserRow of
-      Nothing -> do
-        html $ renderText $ div_ [class_ "text-red-800"] "Invalid email or password"
-      Just userRow -> do
-        valid <- liftIO $ vp password (urPasswordHash userRow)
-        if not valid
-          then do
-            html $ renderText $ div_ [class_ "text-red-800"] "Invalid email or password"
-          else if not (urVerified userRow)
-            then do
-              vToken <- liftIO SessionDirect.generateToken
-              liftIO $ withDb $ \conn -> createEmailVerification conn (urId userRow) vToken
-              let verifyUrl = "/verify/" <> vToken
-              html $ renderText $ div_ [class_ "text-amber-800"] $
-                "Please verify your email first. " <>
-                span_ [] "Click here to resend verification: " <>
-                a_ [href_ verifyUrl, class_ "underline font-mono text-xs"] (toHtml verifyUrl)
-            else do
-              token <- liftIO SessionDirect.generateToken
-              expiresAt <- liftIO SessionDirect.computeExpiry
-              liftIO $ withDb $ \conn -> createSession conn token (urId userRow) expiresAt
-              setSessionCookie token
-              setHeader "HX-Redirect" "/"
-              html ""
+    result <- runEffects $ do
+      mUserRow <- DBE.findUserByEmailForAuth email
+      case mUserRow of
+        Nothing -> return $ Left ("Invalid email or password" :: Text)
+        Just userRow -> do
+          valid <- verifyPassword password (urPasswordHash userRow)
+          if not valid
+            then return $ Left ("Invalid email or password" :: Text)
+            else if not (urVerified userRow)
+              then do
+                vToken <- generateToken
+                DBE.createEmailVerification (urId userRow) vToken
+                return $ Right (Left vToken)
+              else do
+                token <- generateToken
+                expiresAt <- computeExpiry
+                DBE.createSession token (urId userRow) expiresAt
+                return $ Right (Right token)
+    case result of
+      Left err -> html $ renderText $ div_ [class_ "text-red-800"] (toHtml (err :: Text))
+      Right (Left vToken) -> do
+        let verifyUrl = "/verify/" <> vToken
+        html $ renderText $ div_ [class_ "text-amber-800"] $
+          "Please verify your email first. " <>
+          span_ [] "Click here to resend verification: " <>
+          a_ [href_ verifyUrl, class_ "underline font-mono text-xs"] (toHtml verifyUrl)
+      Right (Right token) -> do
+        setSessionCookie token
+        setHeader "HX-Redirect" "/"
+        html ""
   get "/register" $ do
-    mUser <- getCurrentUser
+    mUser <- getCurrentUserEff
     page (registerPage mUser)
   post "/register" $ do
     email <- formParam "email"
     password <- formParam "password"
-    result <- liftIO $ runApp mEmailConfig $ do
+    result <- runEffects $ do
       mExisting <- DBE.findUserByEmail email
       case mExisting of
         Just _ -> return $ Left ("Email already registered." :: Text)
@@ -248,24 +237,23 @@ app mEmailConfig = do
         >> a_ [href_ "/login", class_ "underline"] "Go to login"
       Right (userId, vToken) -> do
         let verifyUrl = "/verify/" <> vToken
-        -- Send verification email via Email effect
-        _ <- liftIO $ runApp mEmailConfig $ sendEmail email "Verify your email"
+        _ <- runEffects $ sendEmail email "Verify your email"
           (TL.toStrict (renderText (renderVerificationEmail verifyUrl)))
         page (registerSuccessPage verifyUrl)
   get "/verify/:token" $ do
     vToken <- pathParam "token"
-    result <- liftIO $ withDb $ \conn -> do
-      mVerif <- getVerificationByToken conn (T.pack vToken)
+    result <- runEffects $ do
+      mVerif <- DBE.findVerificationByToken (T.pack vToken)
       case mVerif of
         Nothing -> return Nothing
         Just (_, userId) -> do
-          markUserVerified conn userId
-          mUser <- getUserById conn userId
-          return (fmap usrEmail (fmap toUser mUser))
+          DBE.markUserVerified userId
+          mUser <- DBE.findUserById userId
+          return (fmap usrEmail mUser)
     case result of
       Just userEmail -> do
-        -- Send welcome email
-        sendEmailDirect userEmail "Welcome to Next Culture Now!" (renderWelcomeEmail userEmail)
+        _ <- runEffects $ sendEmail userEmail "Welcome to Next Culture Now!"
+          (TL.toStrict (renderText (renderWelcomeEmail userEmail)))
         page (verifyEmailPage True)
       Nothing -> page (verifyEmailPage False)
   post "/logout" $ do
@@ -279,7 +267,7 @@ app mEmailConfig = do
           [] -> redirect "/"
           (c : _) -> do
             let token = T.drop 8 c
-            liftIO $ withDb $ \conn -> deleteSession conn token
+            _ <- runEffects $ DBE.deleteSession token
             clearSessionCookie
             redirect "/"
 
@@ -293,25 +281,24 @@ app mEmailConfig = do
         redirect "/checkout"
 
   get "/checkout" $ do
-    mUser <- getCurrentUser
+    mUser <- getCurrentUserEff
     mEventId <- getCheckoutEvent
     case mEventId of
       Nothing -> redirect "/events"
       Just evtId -> do
-        mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
+        mEvent <- runEffects $ DBE.getEventById evtId
         case mEvent of
           Nothing -> redirect "/events"
-          Just row -> do
-            let event = toEvent row
+          Just event -> do
             case mUser of
               Nothing -> page (checkoutGuestPage event)
               Just user -> do
-                userPasses <- liftIO $ withDb $ \conn -> getUserPasses conn (usrId user)
-                page (checkoutChoicePage (Just user) event (map toPass userPasses))
+                userPasses <- runEffects $ DBE.getUserPasses (usrId user)
+                page (checkoutChoicePage (Just user) event userPasses)
 
   -- ========== Checkout: logged-in user flows ==========
   get "/checkout/single/:eventId" $ do
-    mUser <- getCurrentUser
+    mUser <- getCurrentUserEff
     case mUser of
       Nothing -> redirect "/login"
       Just user -> do
@@ -319,16 +306,16 @@ app mEmailConfig = do
         case readMaybe eventId :: Maybe Int of
           Nothing -> redirect "/events"
           Just evtId -> do
-            mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
+            mEvent <- runEffects $ DBE.getEventById evtId
             case mEvent of
               Nothing -> redirect "/events"
-              Just row -> do
+              Just event -> do
                 setCookie "checkout_action" "single"
                 setCookie "checkout_event" (T.pack (show evtId))
-                page (checkoutPaymentPage (Just user) (toEvent row) "Single event booking")
+                page (checkoutPaymentPage (Just user) event "Single event booking")
 
   get "/checkout/use-pass/:eventId" $ do
-    mUser <- getCurrentUser
+    mUser <- getCurrentUserEff
     case mUser of
       Nothing -> redirect "/login"
       Just user -> do
@@ -336,15 +323,15 @@ app mEmailConfig = do
         case readMaybe eventId :: Maybe Int of
           Nothing -> redirect "/events"
           Just evtId -> do
-            mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
+            mEvent <- runEffects $ DBE.getEventById evtId
             case mEvent of
               Nothing -> redirect "/events"
-              Just row -> do
-                userPasses <- liftIO $ withDb $ \conn -> getUserPasses conn (usrId user)
-                page (checkoutUsePassPage (Just user) (toEvent row) (map toPass userPasses))
+              Just event -> do
+                userPasses <- runEffects $ DBE.getUserPasses (usrId user)
+                page (checkoutUsePassPage (Just user) event userPasses)
 
   post "/checkout/use-pass/:eventId/confirm" $ do
-    mUser <- getCurrentUser
+    mUser <- getCurrentUserEff
     case mUser of
       Nothing -> redirect "/login"
       Just user -> do
@@ -352,22 +339,27 @@ app mEmailConfig = do
         passIdStr <- formParam "pass_id"
         case (readMaybe eventId :: Maybe Int, readMaybe passIdStr :: Maybe Int) of
           (Just evtId, Just passId) -> do
-            liftIO $ withDb $ \conn -> usePass conn passId
-            _ <- liftIO $ withDb $ \conn -> createOrder conn (Just (usrId user)) (Just passId) evtId
-            mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
-            case mEvent of
+            result <- runEffects $ do
+              DBE.usePass passId
+              _ <- DBE.createOrder (Just (usrId user)) (Just passId) evtId
+              mEvent <- DBE.getEventById evtId
+              case mEvent of
+                Nothing -> return Nothing
+                Just event -> do
+                  userPasses <- DBE.getUserPasses (usrId user)
+                  let mPass = case filter ((== passId) . psId) userPasses of
+                        [] -> Nothing
+                        (p : _) -> Just p
+                  return (Just (event, mPass))
+            case result of
               Nothing -> redirect "/events"
-              Just row -> do
-                userPasses <- liftIO $ withDb $ \conn -> getUserPasses conn (usrId user)
-                let mPass = case filter ((== passId) . prId) userPasses of
-                      [] -> Nothing
-                      (p : _) -> Just (toPass p)
+              Just (event, mPass) -> do
                 clearCookie "checkout_event"
-                page (checkoutConfirmationPage (Just user) (toEvent row) mPass)
+                page (checkoutConfirmationPage (Just user) event mPass)
           _ -> redirect "/events"
 
   get "/checkout/buy-pass/:eventId" $ do
-    mUser <- getCurrentUser
+    mUser <- getCurrentUserEff
     case mUser of
       Nothing -> redirect "/login"
       Just user -> do
@@ -375,13 +367,13 @@ app mEmailConfig = do
         case readMaybe eventId :: Maybe Int of
           Nothing -> redirect "/events"
           Just evtId -> do
-            mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
+            mEvent <- runEffects $ DBE.getEventById evtId
             case mEvent of
               Nothing -> redirect "/events"
-              Just row -> page (checkoutBuyPassPage (Just user) (toEvent row))
+              Just event -> page (checkoutBuyPassPage (Just user) event)
 
   get "/checkout/buy-pass/:eventId/:ptype" $ do
-    mUser <- getCurrentUser
+    mUser <- getCurrentUserEff
     case mUser of
       Nothing -> redirect "/login"
       Just user -> do
@@ -390,15 +382,15 @@ app mEmailConfig = do
         case readMaybe eventId :: Maybe Int of
           Nothing -> redirect "/events"
           Just evtId -> do
-            mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
+            mEvent <- runEffects $ DBE.getEventById evtId
             case mEvent of
               Nothing -> redirect "/events"
-              Just row -> do
+              Just event -> do
                 let passType = passTypeFromText (T.pack ptype)
                 setCookie "checkout_action" "buy_pass"
                 setCookie "checkout_event" (T.pack (show evtId))
                 setCookie "checkout_pass_type" (T.pack ptype)
-                page (checkoutPaymentPage (Just user) (toEvent row) (passTypeName passType <> " - " <> passTypePrice passType))
+                page (checkoutPaymentPage (Just user) event (passTypeName passType <> " - " <> passTypePrice passType))
 
   -- ========== Checkout: guest flows ==========
   get "/checkout/guest/single/:eventId" $ do
@@ -406,24 +398,24 @@ app mEmailConfig = do
     case readMaybe eventId :: Maybe Int of
       Nothing -> redirect "/events"
       Just evtId -> do
-        mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
+        mEvent <- runEffects $ DBE.getEventById evtId
         case mEvent of
           Nothing -> redirect "/events"
-          Just row -> do
+          Just event -> do
             setCookie "checkout_action" "single"
             setCookie "checkout_event" (T.pack (show evtId))
             setCookie "checkout_guest" "true"
-            page (checkoutPaymentPage Nothing (toEvent row) "Single event booking (guest)")
+            page (checkoutPaymentPage Nothing event "Single event booking (guest)")
 
   get "/checkout/guest/use-pass/:eventId" $ do
     eventId <- pathParam "eventId"
     case readMaybe eventId :: Maybe Int of
       Nothing -> redirect "/events"
       Just evtId -> do
-        mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
+        mEvent <- runEffects $ DBE.getEventById evtId
         case mEvent of
           Nothing -> redirect "/events"
-          Just row -> page (checkoutGuestUsePassPage (toEvent row))
+          Just event -> page (checkoutGuestUsePassPage event)
 
   post "/checkout/guest/use-pass/:eventId/confirm" $ do
     eventId <- pathParam "eventId"
@@ -431,32 +423,35 @@ app mEmailConfig = do
     case readMaybe eventId :: Maybe Int of
       Nothing -> redirect "/events"
       Just evtId -> do
-        mPass <- liftIO $ withDb $ \conn -> getPassByCode conn passCode
+        mPass <- runEffects $ DBE.findPassByCode passCode
         case mPass of
           Nothing -> do
             html $ renderText $ div_ [class_ "text-red-800"] "Invalid pass code. Please check and try again."
-          Just passRow -> do
-            if prRemainingClasses passRow <= 0
+          Just pass' -> do
+            if psRemainingClasses pass' <= 0
               then do
                 html $ renderText $ div_ [class_ "text-red-800"] "This pass has no classes remaining"
               else do
-                liftIO $ withDb $ \conn -> usePass conn (prId passRow)
-                _ <- liftIO $ withDb $ \conn -> createOrder conn Nothing (Just (prId passRow)) evtId
+                _ <- runEffects $ do
+                  DBE.usePass (psId pass')
+                  DBE.createOrder Nothing (Just (psId pass')) evtId
                 clearCookie "checkout_event"
                 clearCookie "checkout_guest"
-                setHeader "HX-Redirect" (TL.fromStrict ("/checkout/confirmation/" <> T.pack (show evtId) <> "/" <> T.pack (show (prId passRow))))
+                setHeader "HX-Redirect" (TL.fromStrict ("/checkout/confirmation/" <> T.pack (show evtId) <> "/" <> T.pack (show (psId pass'))))
                 html ""
 
   get "/checkout/confirmation/:eventId/:passId" $ do
-    mUser <- getCurrentUser
+    mUser <- getCurrentUserEff
     eventId <- pathParam "eventId"
     passId <- pathParam "passId"
     case (readMaybe eventId :: Maybe Int, readMaybe passId :: Maybe Int) of
       (Just evtId, Just pId) -> do
-        mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
-        mPass <- liftIO $ withDb $ \conn -> getPassById conn pId
-        case (mEvent, mPass) of
-          (Just erow, Just prow) -> page (checkoutConfirmationPage mUser (toEvent erow) (Just (toPass prow)))
+        result <- runEffects $ do
+          mEvent <- DBE.getEventById evtId
+          mPass <- DBE.findPassById pId
+          return (mEvent, mPass)
+        case result of
+          (Just event, Just pass') -> page (checkoutConfirmationPage mUser event (Just pass'))
           _ -> redirect "/events"
       _ -> redirect "/events"
 
@@ -465,10 +460,10 @@ app mEmailConfig = do
     case readMaybe eventId :: Maybe Int of
       Nothing -> redirect "/events"
       Just evtId -> do
-        mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
+        mEvent <- runEffects $ DBE.getEventById evtId
         case mEvent of
           Nothing -> redirect "/events"
-          Just row -> page (checkoutBuyPassPage Nothing (toEvent row))
+          Just event -> page (checkoutBuyPassPage Nothing event)
 
   get "/checkout/guest/buy-pass/:eventId/:ptype" $ do
     eventId <- pathParam "eventId"
@@ -476,20 +471,20 @@ app mEmailConfig = do
     case readMaybe eventId :: Maybe Int of
       Nothing -> redirect "/events"
       Just evtId -> do
-        mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
+        mEvent <- runEffects $ DBE.getEventById evtId
         case mEvent of
           Nothing -> redirect "/events"
-          Just row -> do
+          Just event -> do
             let passType = passTypeFromText (T.pack ptype)
             setCookie "checkout_action" "buy_pass"
             setCookie "checkout_event" (T.pack (show evtId))
             setCookie "checkout_pass_type" (T.pack ptype)
             setCookie "checkout_guest" "true"
-            page (checkoutPaymentPage Nothing (toEvent row) (passTypeName passType <> " - " <> passTypePrice passType <> " (guest)"))
+            page (checkoutPaymentPage Nothing event (passTypeName passType <> " - " <> passTypePrice passType <> " (guest)"))
 
   -- ========== Payment (fake/stripe placeholder) ==========
   post "/checkout/pay" $ do
-    mUser <- getCurrentUser
+    mUser <- getCurrentUserEff
     mGuest <- getCookie "checkout_guest"
     mAction <- getCookie "checkout_action"
     mEventId <- getCheckoutEvent
@@ -497,18 +492,17 @@ app mEmailConfig = do
     let isGuest = mGuest == Just "true"
     case (mAction, mEventId) of
       (Just "single", Just evtId) -> do
-        _ <- liftIO $ withDb $ \conn -> createOrder conn
-          (if isGuest then Nothing else fmap usrId mUser) Nothing evtId
-        mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
-        case mEvent of
+        result <- runEffects $ do
+          _ <- DBE.createOrder (if isGuest then Nothing else fmap usrId mUser) Nothing evtId
+          DBE.getEventById evtId
+        case result of
           Nothing -> redirect "/events"
-          Just row -> do
-            let event = toEvent row
-            -- Send order confirmation email if logged in
+          Just event -> do
             case mUser of
-              Just user ->
-                sendEmailDirect (usrEmail user) "Order Confirmation"
-                  (renderOrderConfirmationEmail event Nothing)
+              Just user -> do
+                _ <- runEffects $ sendEmail (usrEmail user) "Order Confirmation"
+                  (TL.toStrict (renderText (renderOrderConfirmationEmail event Nothing)))
+                return ()
               Nothing -> return ()
             clearCookie "checkout_event"
             clearCookie "checkout_action"
@@ -519,38 +513,41 @@ app mEmailConfig = do
             classes = passTypeClasses passType
         if isGuest
           then do
-            code <- liftIO PassCodeDirect.generatePassCode
-            passId <- liftIO $ withDb $ \conn -> createPass conn Nothing (Just code) passType classes classes
-            _ <- liftIO $ withDb $ \conn -> createOrder conn Nothing (Just passId) evtId
-            liftIO $ withDb $ \conn -> usePass conn passId
-            mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
-            case mEvent of
-              Nothing -> redirect "/events"
-              Just row -> do
-                passRow <- liftIO $ withDb $ \conn -> getPassById conn passId
+            result <- runEffects $ do
+              code <- generatePassCode
+              passId <- DBE.createPass Nothing (Just code) passType classes classes
+              _ <- DBE.createOrder Nothing (Just passId) evtId
+              DBE.usePass passId
+              mEvent <- DBE.getEventById evtId
+              mPass <- DBE.findPassById passId
+              return (mEvent, mPass)
+            case result of
+              (Nothing, _) -> redirect "/events"
+              (Just event, mPass) -> do
                 clearCookie "checkout_event"
                 clearCookie "checkout_action"
                 clearCookie "checkout_pass_type"
                 clearCookie "checkout_guest"
-                page (checkoutConfirmationPage Nothing (toEvent row) (fmap toPass passRow))
+                page (checkoutConfirmationPage Nothing event mPass)
           else do
-            passId <- liftIO $ withDb $ \conn -> createPass conn (fmap usrId mUser) Nothing passType classes classes
-            _ <- liftIO $ withDb $ \conn -> createOrder conn (fmap usrId mUser) (Just passId) evtId
-            liftIO $ withDb $ \conn -> usePass conn passId
-            mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
-            case mEvent of
-              Nothing -> redirect "/events"
-              Just row -> do
-                passRow <- liftIO $ withDb $ \conn -> getPassById conn passId
-                let event = toEvent row
-                    mPass = fmap toPass passRow
+            result <- runEffects $ do
+              passId <- DBE.createPass (fmap usrId mUser) Nothing passType classes classes
+              _ <- DBE.createOrder (fmap usrId mUser) (Just passId) evtId
+              DBE.usePass passId
+              mEvent <- DBE.getEventById evtId
+              mPass <- DBE.findPassById passId
+              return (mEvent, mPass)
+            case result of
+              (Nothing, _) -> redirect "/events"
+              (Just event, mPass) -> do
                 -- Send pass purchase and order confirmation emails
                 case (mUser, mPass) of
                   (Just user, Just pass') -> do
-                    sendEmailDirect (usrEmail user) "Your Class Pass"
-                      (renderPassPurchasedEmail pass')
-                    sendEmailDirect (usrEmail user) "Order Confirmation"
-                      (renderOrderConfirmationEmail event (Just pass'))
+                    _ <- runEffects $ sendEmail (usrEmail user) "Your Class Pass"
+                      (TL.toStrict (renderText (renderPassPurchasedEmail pass')))
+                    _ <- runEffects $ sendEmail (usrEmail user) "Order Confirmation"
+                      (TL.toStrict (renderText (renderOrderConfirmationEmail event (Just pass'))))
+                    return ()
                   _ -> return ()
                 clearCookie "checkout_event"
                 clearCookie "checkout_action"
@@ -560,36 +557,36 @@ app mEmailConfig = do
 
   -- ========== Authenticated user pages ==========
   get "/my-events" $ do
-    mUser <- getCurrentUser
+    mUser <- getCurrentUserEff
     case mUser of
       Nothing -> status status401 >> text "Please log in"
       Just user -> do
-        orders <- liftIO $ withDb $ \conn -> getUserOrders conn (usrId user)
-        eventRows <- liftIO $ withDb $ \conn -> do
-          mapM (\o -> getEventById conn (orEventId o)) orders
-        let events = [toEvent e | Just e <- eventRows]
-        page (myEventsPage (Just user) events)
+        result <- runEffects $ do
+          orders <- DBE.getUserOrders (usrId user)
+          eventRows <- mapM (\o -> DBE.getEventById (orEventId o)) orders
+          return [e | Just e <- eventRows]
+        page (myEventsPage (Just user) result)
   get "/passes" $ do
-    mUser <- getCurrentUser
+    mUser <- getCurrentUserEff
     case mUser of
       Nothing -> status status401 >> text "Please log in"
       Just user -> do
-        userPasses <- liftIO $ withDb $ \conn -> getUserPasses conn (usrId user)
-        page (passesPage (Just user) (map toPass userPasses))
+        userPasses <- runEffects $ DBE.getUserPasses (usrId user)
+        page (passesPage (Just user) userPasses)
 
   -- ========== Admin routes ==========
   get "/admin" $ do
-    mUser <- getCurrentUser
+    mUser <- getCurrentUserEff
     case mUser of
       Nothing -> status status401 >> text "Please log in"
       Just user ->
         if usrRole user /= Admin
           then status status401 >> text "Admin access required"
           else do
-            evs <- liftIO $ withDb getEvents
-            page (adminEventList (Just user) (map toEvent evs))
+            evs <- runEffects DBE.getAllEvents
+            page (adminEventList (Just user) evs)
   get "/admin/events/:id" $ do
-    mUser <- getCurrentUser
+    mUser <- getCurrentUserEff
     case mUser of
       Nothing -> status status401 >> text "Please log in"
       Just user ->
@@ -600,12 +597,12 @@ app mEmailConfig = do
             case readMaybe eventId :: Maybe Int of
               Nothing -> status status400 >> text "Invalid event ID"
               Just evtId -> do
-                mEvent <- liftIO $ withDb $ \conn -> getEventById conn evtId
+                mEvent <- runEffects $ DBE.getEventById evtId
                 case mEvent of
                   Nothing -> status status404 >> text "Event not found"
-                  Just row -> page (adminEditEvent (Just user) (toEvent row))
+                  Just event -> page (adminEditEvent (Just user) event)
   post "/admin/events/:id" $ do
-    mUser <- getCurrentUser
+    mUser <- getCurrentUserEff
     case mUser of
       Nothing -> status status401 >> text "Please log in"
       Just user ->
@@ -620,7 +617,7 @@ app mEmailConfig = do
                 date  <- formParam "date"
                 place <- formParam "place"
                 category <- formParam "category"
-                liftIO $ withDb $ \conn -> updateEvent conn evtId title date place category
+                _ <- runEffects $ DBE.updateEvent evtId title date place category
                 html $ renderText $ div_ [class_ "flex items-center gap-2"] $ do
                   span_ [class_ "text-emerald-600 font-bold"] "✓"
                   span_ [] "Event updated successfully!"
