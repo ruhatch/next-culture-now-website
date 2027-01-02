@@ -17,7 +17,19 @@ import Text.Read (readMaybe)
 import Web.Scotty
 
 import Auth.Password (hp, vp)
-import Auth.Session
+import Auth.Session (getCurrentUser, getCookie, setCookie, clearCookie, setSessionCookie, clearSessionCookie, generateToken, computeExpiry)
+import Database
+import Database.PostgreSQL.Simple (Connection, Only (..))
+import Database.PostgreSQL.Simple qualified as PG
+import Email.Scaleway (ScalewayEmailConfig(..), sendEmailViaScalewayAPI)
+import Email.Templates
+import Lucid (Html, renderText, div_, span_, a_, class_, href_, toHtml)
+import Network.HTTP.Types (status400, status401, status404)
+import PassCode.Interpreter (generatePassCode)
+import System.Environment (lookupEnv)
+import Text.Read (readMaybe)
+import Web.Scotty
+
 import Types.Event (EventRow, toEvent)
 import Types.Pass (PassRow, PassType (..), toPass, prId, prRemainingClasses)
 import Types.User (User (..), UserRow, Role (..), toUser, urId, urPasswordHash, urVerified)
@@ -40,6 +52,33 @@ asset contentType bytes = do
   setHeader "Content-Type" contentType
   setHeader "Cache-Control" "public, max-age=3600"
   raw (BL.fromStrict bytes)
+
+-- | Get Scaleway email config from environment variables.
+getEmailConfig :: ActionM (Maybe ScalewayEmailConfig)
+getEmailConfig = do
+  apiToken <- liftIO $ lookupEnv "SCALEWAY_EMAIL_API_TOKEN"
+  fromEmail <- liftIO $ lookupEnv "SCALEWAY_EMAIL_FROM"
+  fromName <- liftIO $ lookupEnv "SCALEWAY_EMAIL_FROM_NAME"
+  let endpoint = "https://api.scaleway.com/transactional-email/v1alpha1/emails"
+  case (apiToken, fromEmail, fromName) of
+    (Just token, Just email, Just name) ->
+      return $ Just $ ScalewayEmailConfig
+        { secApiToken = T.pack token
+        , secFromEmail = T.pack email
+        , secFromName = T.pack name
+        , secApiEndpoint = T.pack endpoint
+        }
+    _ -> return Nothing
+
+-- | Send an email if email config is available. Silently skips if not configured.
+sendEmail :: Text -> Text -> Html () -> ActionM ()
+sendEmail to subject bodyHtml = do
+  mConfig <- getEmailConfig
+  case mConfig of
+    Nothing -> return ()
+    Just config -> do
+      let bodyText = TL.toStrict (renderText bodyHtml)
+      liftIO $ sendEmailViaScalewayAPI config to subject bodyText
 
 -- Get the event being checked out from the cookie.
 getCheckoutEvent :: ActionM (Maybe Int)
@@ -159,17 +198,25 @@ app = do
         vToken <- liftIO generateToken
         liftIO $ withDb $ \conn -> createEmailVerification conn userId vToken
         let verifyUrl = "/verify/" <> vToken
+        -- Send verification email
+        sendEmail email "Verify your email" (renderVerificationEmail verifyUrl)
         page (registerSuccessPage verifyUrl)
   get "/verify/:token" $ do
     vToken <- pathParam "token"
     result <- liftIO $ withDb $ \conn -> do
       mVerif <- getVerificationByToken conn (T.pack vToken)
       case mVerif of
-        Nothing -> return False
+        Nothing -> return Nothing
         Just (_, userId) -> do
           markUserVerified conn userId
-          return True
-    page (verifyEmailPage result)
+          mUser <- getUserById conn userId
+          return (fmap usrEmail (fmap toUser mUser))
+    case result of
+      Just userEmail -> do
+        -- Send welcome email
+        sendEmail userEmail "Welcome to Next Culture Now!" (renderWelcomeEmail userEmail)
+        page (verifyEmailPage True)
+      Nothing -> page (verifyEmailPage False)
   post "/logout" $ do
     mCookie <- header "cookie"
     case mCookie of
@@ -405,10 +452,17 @@ app = do
         case mEvent of
           Nothing -> redirect "/events"
           Just row -> do
+            let event = toEvent row
+            -- Send order confirmation email if logged in
+            case mUser of
+              Just user ->
+                sendEmail (usrEmail user) "Order Confirmation"
+                  (renderOrderConfirmationEmail event Nothing)
+              Nothing -> return ()
             clearCookie "checkout_event"
             clearCookie "checkout_action"
             clearCookie "checkout_guest"
-            page (checkoutConfirmationPage mUser (toEvent row) Nothing)
+            page (checkoutConfirmationPage mUser event Nothing)
       (Just "buy_pass", Just evtId) -> do
         let passType = maybe Pass5 passTypeFromText mPassType
             classes = passTypeClasses passType
@@ -437,10 +491,20 @@ app = do
               Nothing -> redirect "/events"
               Just row -> do
                 passRow <- liftIO $ withDb $ \conn -> getPassById conn passId
+                let event = toEvent row
+                    mPass = fmap toPass passRow
+                -- Send pass purchase and order confirmation emails
+                case (mUser, mPass) of
+                  (Just user, Just pass') -> do
+                    sendEmail (usrEmail user) "Your Class Pass"
+                      (renderPassPurchasedEmail pass')
+                    sendEmail (usrEmail user) "Order Confirmation"
+                      (renderOrderConfirmationEmail event (Just pass'))
+                  _ -> return ()
                 clearCookie "checkout_event"
                 clearCookie "checkout_action"
                 clearCookie "checkout_pass_type"
-                page (checkoutConfirmationPage mUser (toEvent row) (fmap toPass passRow))
+                page (checkoutConfirmationPage mUser event mPass)
       _ -> redirect "/events"
 
   -- ========== Authenticated user pages ==========

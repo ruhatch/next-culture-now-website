@@ -34,6 +34,9 @@ executable haskell-events
     Auth.Session.Interpreter
     Email.Effects
     Email.Scaleway
+    Email.Templates
+    PassCode.Effects
+    PassCode.Interpreter
     Views.Layout
     Views.Event
     Views.Auth

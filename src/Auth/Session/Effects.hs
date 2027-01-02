@@ -7,7 +7,6 @@
 module Auth.Session.Effects
   ( Session(..)
   , generateToken
-  , generatePassCode
   , computeExpiry
   , getCurrentUserId
   , setSessionToken
@@ -26,9 +25,6 @@ import Types.User (User)
 data Session m a where
   -- | Generate a random session token (hex-encoded).
   GenerateToken :: Session m Text
-
-  -- | Generate a short pass code for guest passes.
-  GeneratePassCode :: Session m Text
 
   -- | Compute session expiry timestamp (24 hours from now).
   ComputeExpiry :: Session m Text

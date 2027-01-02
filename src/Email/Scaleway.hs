@@ -9,6 +9,7 @@
 module Email.Scaleway
   ( runEmailEffectsToScaleway
   , ScalewayEmailConfig(..)
+  , sendEmailViaScalewayAPI
   ) where
 
 import Control.Monad.IO.Class (MonadIO(..))

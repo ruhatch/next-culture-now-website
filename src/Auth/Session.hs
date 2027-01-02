@@ -6,7 +6,6 @@ module Auth.Session
   , setSessionCookie
   , clearSessionCookie
   , generateToken
-  , generatePassCode
   , computeExpiry
   ) where
 
@@ -26,12 +25,6 @@ generateToken :: IO Text
 generateToken = do
   bytes <- getRandomBytes 32
   return $ toHexText bytes
-
--- Generate a short pass code for guest passes (hex-encoded).
-generatePassCode :: IO Text
-generatePassCode = do
-  bytes <- getRandomBytes 8
-  return $ "PASS-" <> toHexText bytes
 
 -- Helper to compute session expiry timestamp (24 hours from now).
 computeExpiry :: IO Text
