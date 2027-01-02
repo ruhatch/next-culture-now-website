@@ -1,6 +1,8 @@
+{-# LANGUAGE DataKinds #-}
+{-# LANGUAGE LambdaCase #-}
 {-# LANGUAGE TemplateHaskell #-}
 
-module Routes (app) where
+module Routes (app, getEmailConfigIO) where
 
 import Data.ByteString (ByteString)
 import Data.ByteString.Lazy qualified as BL
@@ -17,15 +19,28 @@ import Text.Read (readMaybe)
 import Web.Scotty
 
 import Auth.Password (hp, vp)
-import Auth.Session (getCurrentUser, getCookie, setCookie, clearCookie, setSessionCookie, clearSessionCookie, generateToken, computeExpiry)
+import Auth.Password.Effects (PasswordHash, hashPassword, verifyPassword)
+import Auth.Password.Interpreter (runPasswordHash)
+import Auth.Session (getCurrentUser, getCookie, setCookie, clearCookie, setSessionCookie, clearSessionCookie)
+import Auth.Session qualified as SessionDirect (generateToken, computeExpiry)
+import Auth.Session.Effects (Session, generateToken, computeExpiry)
+import Auth.Session.Interpreter (runSession)
 import Database
+import Database.Effects (Database)
+import Database.Effects qualified as DBE
+import Database.Postgres (runDatabasePostgres)
 import Database.PostgreSQL.Simple (Connection, Only (..))
 import Database.PostgreSQL.Simple qualified as PG
+import Email.Effects (EmailEffects(..), sendEmail)
 import Email.Scaleway (ScalewayEmailConfig(..), sendEmailViaScalewayAPI)
 import Email.Templates
 import Lucid (Html, renderText, div_, span_, a_, class_, href_, toHtml)
 import Network.HTTP.Types (status400, status401, status404)
-import PassCode.Interpreter (generatePassCode)
+import PassCode.Effects (PassCode, generatePassCode)
+import PassCode.Interpreter (runPassCode)
+import PassCode.Interpreter qualified as PassCodeDirect (generatePassCode)
+import Polysemy
+import Polysemy.Embed (Embed)
 import System.Environment (lookupEnv)
 import Text.Read (readMaybe)
 import Web.Scotty
@@ -53,12 +68,39 @@ asset contentType bytes = do
   setHeader "Cache-Control" "public, max-age=3600"
   raw (BL.fromStrict bytes)
 
--- | Get Scaleway email config from environment variables.
-getEmailConfig :: ActionM (Maybe ScalewayEmailConfig)
-getEmailConfig = do
-  apiToken <- liftIO $ lookupEnv "SCALEWAY_EMAIL_API_TOKEN"
-  fromEmail <- liftIO $ lookupEnv "SCALEWAY_EMAIL_FROM"
-  fromName <- liftIO $ lookupEnv "SCALEWAY_EMAIL_FROM_NAME"
+-- | The full effect stack for the application.
+-- Interpretations are composed in 'runApp' below.
+type AppEffects = '[Database, PasswordHash, PassCode, EmailEffects, Session, Embed IO]
+
+-- | No-op email interpreter (used when email config is not available).
+runEmailNoOp :: Sem (EmailEffects ': r) a -> Sem r a
+runEmailNoOp = interpret $ \case
+  SendEmail _ _ _ -> return ()
+
+-- | Email interpreter using Scaleway (requires Embed IO).
+interpretEmailToScaleway :: ScalewayEmailConfig -> Member (Embed IO) r => Sem (EmailEffects ': r) a -> Sem r a
+interpretEmailToScaleway config = interpret $ \case
+  SendEmail to subject body -> do
+    embed $ sendEmailViaScalewayAPI config to subject body
+    return ()
+
+-- | Run an AppEffects computation in IO.
+-- Composes all interpreters: each eliminates the head effect from the row.
+-- Order: Database -> PasswordHash -> PassCode -> Email -> Session -> Embed IO -> IO
+runApp :: Maybe ScalewayEmailConfig -> Sem AppEffects a -> IO a
+runApp mEmailConfig =
+  runM . runSession . runEmail . runPassCode . runPasswordHash . runDatabasePostgres
+  where
+    runEmail = case mEmailConfig of
+      Just config -> interpretEmailToScaleway config
+      Nothing     -> runEmailNoOp
+
+-- | Get Scaleway email config from environment variables (for main).
+getEmailConfigIO :: IO (Maybe ScalewayEmailConfig)
+getEmailConfigIO = do
+  apiToken <- lookupEnv "SCALEWAY_EMAIL_API_TOKEN"
+  fromEmail <- lookupEnv "SCALEWAY_EMAIL_FROM"
+  fromName <- lookupEnv "SCALEWAY_EMAIL_FROM_NAME"
   let endpoint = "https://api.scaleway.com/transactional-email/v1alpha1/emails"
   case (apiToken, fromEmail, fromName) of
     (Just token, Just email, Just name) ->
@@ -70,9 +112,13 @@ getEmailConfig = do
         }
     _ -> return Nothing
 
--- | Send an email if email config is available. Silently skips if not configured.
-sendEmail :: Text -> Text -> Html () -> ActionM ()
-sendEmail to subject bodyHtml = do
+-- | Get Scaleway email config from environment variables.
+getEmailConfig :: ActionM (Maybe ScalewayEmailConfig)
+getEmailConfig = liftIO getEmailConfigIO
+
+-- | Send an email directly (ActionM version, for routes not yet converted).
+sendEmailDirect :: Text -> Text -> Html () -> ActionM ()
+sendEmailDirect to subject bodyHtml = do
   mConfig <- getEmailConfig
   case mConfig of
     Nothing -> return ()
@@ -114,8 +160,8 @@ getPassById conn passId = do
     []      -> Nothing
     (r : _) -> Just r
 
-app :: ScottyM ()
-app = do
+app :: Maybe ScalewayEmailConfig -> ScottyM ()
+app mEmailConfig = do
   -- ========== Public routes ==========
   get "/" $ do
     mUser <- getCurrentUser
@@ -166,7 +212,7 @@ app = do
             html $ renderText $ div_ [class_ "text-red-800"] "Invalid email or password"
           else if not (urVerified userRow)
             then do
-              vToken <- liftIO generateToken
+              vToken <- liftIO SessionDirect.generateToken
               liftIO $ withDb $ \conn -> createEmailVerification conn (urId userRow) vToken
               let verifyUrl = "/verify/" <> vToken
               html $ renderText $ div_ [class_ "text-amber-800"] $
@@ -174,8 +220,8 @@ app = do
                 span_ [] "Click here to resend verification: " <>
                 a_ [href_ verifyUrl, class_ "underline font-mono text-xs"] (toHtml verifyUrl)
             else do
-              token <- liftIO generateToken
-              expiresAt <- liftIO computeExpiry
+              token <- liftIO SessionDirect.generateToken
+              expiresAt <- liftIO SessionDirect.computeExpiry
               liftIO $ withDb $ \conn -> createSession conn token (urId userRow) expiresAt
               setSessionCookie token
               setHeader "HX-Redirect" "/"
@@ -186,20 +232,25 @@ app = do
   post "/register" $ do
     email <- formParam "email"
     password <- formParam "password"
-    mExisting <- liftIO $ withDb $ \conn -> getUserByEmail conn email
-    case mExisting of
-      Just _ -> do
-        html $ renderText $ div_ [class_ "p-4"] $
-          div_ [class_ "text-red-800"] "Email already registered. "
-          >> a_ [href_ "/login", class_ "underline"] "Go to login"
-      Nothing -> do
-        hash <- liftIO $ hp password
-        userId <- liftIO $ withDb $ \conn -> createUser conn email hash Attendee
-        vToken <- liftIO generateToken
-        liftIO $ withDb $ \conn -> createEmailVerification conn userId vToken
+    result <- liftIO $ runApp mEmailConfig $ do
+      mExisting <- DBE.findUserByEmail email
+      case mExisting of
+        Just _ -> return $ Left ("Email already registered." :: Text)
+        Nothing -> do
+          hash <- hashPassword password
+          userId <- DBE.createUser email hash Attendee
+          vToken <- generateToken
+          DBE.createEmailVerification userId vToken
+          return $ Right (userId, vToken)
+    case result of
+      Left err -> html $ renderText $ div_ [class_ "p-4"] $
+        div_ [class_ "text-red-800"] (toHtml (err :: Text))
+        >> a_ [href_ "/login", class_ "underline"] "Go to login"
+      Right (userId, vToken) -> do
         let verifyUrl = "/verify/" <> vToken
-        -- Send verification email
-        sendEmail email "Verify your email" (renderVerificationEmail verifyUrl)
+        -- Send verification email via Email effect
+        _ <- liftIO $ runApp mEmailConfig $ sendEmail email "Verify your email"
+          (TL.toStrict (renderText (renderVerificationEmail verifyUrl)))
         page (registerSuccessPage verifyUrl)
   get "/verify/:token" $ do
     vToken <- pathParam "token"
@@ -214,7 +265,7 @@ app = do
     case result of
       Just userEmail -> do
         -- Send welcome email
-        sendEmail userEmail "Welcome to Next Culture Now!" (renderWelcomeEmail userEmail)
+        sendEmailDirect userEmail "Welcome to Next Culture Now!" (renderWelcomeEmail userEmail)
         page (verifyEmailPage True)
       Nothing -> page (verifyEmailPage False)
   post "/logout" $ do
@@ -456,7 +507,7 @@ app = do
             -- Send order confirmation email if logged in
             case mUser of
               Just user ->
-                sendEmail (usrEmail user) "Order Confirmation"
+                sendEmailDirect (usrEmail user) "Order Confirmation"
                   (renderOrderConfirmationEmail event Nothing)
               Nothing -> return ()
             clearCookie "checkout_event"
@@ -468,7 +519,7 @@ app = do
             classes = passTypeClasses passType
         if isGuest
           then do
-            code <- liftIO generatePassCode
+            code <- liftIO PassCodeDirect.generatePassCode
             passId <- liftIO $ withDb $ \conn -> createPass conn Nothing (Just code) passType classes classes
             _ <- liftIO $ withDb $ \conn -> createOrder conn Nothing (Just passId) evtId
             liftIO $ withDb $ \conn -> usePass conn passId
@@ -496,9 +547,9 @@ app = do
                 -- Send pass purchase and order confirmation emails
                 case (mUser, mPass) of
                   (Just user, Just pass') -> do
-                    sendEmail (usrEmail user) "Your Class Pass"
+                    sendEmailDirect (usrEmail user) "Your Class Pass"
                       (renderPassPurchasedEmail pass')
-                    sendEmail (usrEmail user) "Order Confirmation"
+                    sendEmailDirect (usrEmail user) "Order Confirmation"
                       (renderOrderConfirmationEmail event (Just pass'))
                   _ -> return ()
                 clearCookie "checkout_event"

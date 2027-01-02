@@ -4,7 +4,7 @@ import Data.Text qualified as T
 import Database
 import Database.PostgreSQL.Simple (Only (..))
 import Database.PostgreSQL.Simple qualified as PG
-import Routes (app)
+import Routes (app, getEmailConfigIO)
 import System.Environment (lookupEnv)
 import Text.Read (readMaybe)
 import Web.Scotty (scotty)
@@ -16,6 +16,7 @@ main :: IO ()
 main = do
   port <- maybe 8080 id . (>>= readMaybe) <$> lookupEnv "PORT"
   putStrLn ("listening on port " <> show port)
+  mEmailConfig <- getEmailConfigIO
   withDb $ \conn -> do
     -- Seed admin user (auto-verified)
     adminEmail <- lookupEnv "ADMIN_EMAIL"
@@ -47,4 +48,4 @@ main = do
               ]
         mapM_ (\(t, d, p, c) -> PG.execute conn "INSERT INTO events (title, date, place, category) VALUES (?, ?, ?, ?)" (t, d, p, c)) seedEvents
       else return ()
-  scotty port app
+  scotty port (app mEmailConfig)
